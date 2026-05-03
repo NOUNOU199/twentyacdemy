@@ -1,0 +1,320 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  SECRETAIRE
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  UNKNOWN
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRES_SOON
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CHECK
+}
+
+enum OnlineRegistrationStatus {
+  EN_ATTENTE
+  VALIDEE
+  REFUSEE
+}
+
+enum PayrollStatus {
+  DRAFT
+  PARTIAL
+  PAID
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  VALIDATE
+  REFUSE
+  PAYMENT
+  ATTENDANCE
+}
+
+model User {
+  id           String     @id @default(cuid())
+  name         String
+  email        String     @unique
+  passwordHash String
+  role         Role       @default(SECRETAIRE)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  auditLogs AuditLog[]
+}
+
+model Student {
+  id            String   @id @default(cuid())
+  firstName     String
+  lastName      String
+  birthDate     DateTime
+  gender        Gender   @default(UNKNOWN)
+  schoolLevel   String
+  parentName    String
+  parentPhone   String
+  parentEmail   String?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  subscriptions Subscription[]
+  payments      StudentPayment[]
+  attendances   SessionAttendance[]
+  receipts      Receipt[]
+
+  @@index([lastName, firstName])
+  @@index([parentPhone])
+}
+
+model Teacher {
+  id        String   @id @default(cuid())
+  firstName String
+  lastName  String
+  phone     String?
+  email     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  classes         Class[]
+  payrollPeriods  TeacherPayrollPeriod[]
+  teacherPayments TeacherPayment[]
+
+  @@index([lastName, firstName])
+}
+
+model Module {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  color     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  classes Class[]
+}
+
+model Level {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  order     Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  classes Class[]
+}
+
+model Class {
+  id                  String   @id @default(cuid())
+  moduleId            String
+  levelId             String
+  teacherId           String
+  name                String?
+  monthlyStudentPrice Decimal  @db.Decimal(10, 2)
+  teacherRatePerStudent Decimal @db.Decimal(10, 2)
+  defaultSessionCount Int      @default(12)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  module        Module @relation(fields: [moduleId], references: [id])
+  level         Level @relation(fields: [levelId], references: [id])
+  teacher       Teacher @relation(fields: [teacherId], references: [id])
+  subscriptions Subscription[]
+  payrollLines  TeacherPayrollLine[]
+
+  @@unique([moduleId, levelId, teacherId])
+  @@index([teacherId])
+  @@index([moduleId, levelId])
+}
+
+model Subscription {
+  id                String             @id @default(cuid())
+  studentId         String
+  classId           String
+  startDate         DateTime
+  expirationDate    DateTime
+  durationMonths    Int                @default(1)
+  totalSessions     Int
+  remainingSessions Int
+  amountPaid        Decimal            @db.Decimal(10, 2)
+  status            SubscriptionStatus @default(ACTIVE)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  student     Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class       Class @relation(fields: [classId], references: [id])
+  payments    StudentPayment[]
+  attendances SessionAttendance[]
+  receipts    Receipt[]
+
+  @@index([studentId])
+  @@index([classId])
+  @@index([status, expirationDate])
+}
+
+model StudentPayment {
+  id             String        @id @default(cuid())
+  studentId      String
+  subscriptionId String?
+  amount         Decimal       @db.Decimal(10, 2)
+  method         PaymentMethod @default(CASH)
+  paidAt         DateTime      @default(now())
+  reference      String?
+  notes          String?
+  createdAt      DateTime      @default(now())
+
+  student      Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@index([paidAt])
+  @@index([studentId])
+}
+
+model SessionAttendance {
+  id             String   @id @default(cuid())
+  studentId      String
+  subscriptionId String
+  attendedAt     DateTime @default(now())
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  student      Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([attendedAt])
+  @@index([subscriptionId])
+}
+
+model OnlineRegistration {
+  id               String                   @id @default(cuid())
+  firstName        String
+  lastName         String
+  birthDate        DateTime
+  schoolLevel      String
+  requestedModules Json
+  parentName       String
+  parentPhone      String
+  parentEmail      String?
+  message          String?
+  status           OnlineRegistrationStatus @default(EN_ATTENTE)
+  refusalNote      String?
+  validatedStudentId String?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  @@index([status, createdAt])
+  @@index([parentPhone])
+}
+
+model TeacherPayrollPeriod {
+  id         String        @id @default(cuid())
+  teacherId  String
+  year       Int
+  month      Int
+  grossDue   Decimal       @db.Decimal(10, 2)
+  amountPaid Decimal       @default(0) @db.Decimal(10, 2)
+  status     PayrollStatus @default(DRAFT)
+  lockedAt   DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  teacher  Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  lines    TeacherPayrollLine[]
+  payments TeacherPayment[]
+
+  @@unique([teacherId, year, month])
+  @@index([year, month])
+}
+
+model TeacherPayrollLine {
+  id              String  @id @default(cuid())
+  payrollPeriodId String
+  classId         String
+  activeStudents  Int
+  ratePerStudent  Decimal @db.Decimal(10, 2)
+  subtotal        Decimal @db.Decimal(10, 2)
+
+  payrollPeriod TeacherPayrollPeriod @relation(fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+  class         Class @relation(fields: [classId], references: [id])
+
+  @@unique([payrollPeriodId, classId])
+}
+
+model TeacherPayment {
+  id              String        @id @default(cuid())
+  teacherId       String
+  payrollPeriodId String
+  amount          Decimal       @db.Decimal(10, 2)
+  method          PaymentMethod @default(CASH)
+  paidAt          DateTime      @default(now())
+  notes           String?
+  createdAt       DateTime      @default(now())
+
+  teacher       Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  payrollPeriod TeacherPayrollPeriod @relation(fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+
+  @@index([paidAt])
+}
+
+model Receipt {
+  id             String   @id @default(cuid())
+  receiptNumber  Int      @unique @default(autoincrement())
+  studentId      String
+  subscriptionId String?
+  issuedAt       DateTime @default(now())
+  amount         Decimal  @db.Decimal(10, 2)
+  signedBy       String?
+  pdfUrl         String?
+  createdAt      DateTime @default(now())
+
+  student      Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@index([issuedAt])
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  userId     String?
+  action     AuditAction
+  entityType String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

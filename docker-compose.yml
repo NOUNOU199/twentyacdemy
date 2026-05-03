@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: twentyacademy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: twentyacademy
+      POSTGRES_PASSWORD: twentyacademy
+      POSTGRES_DB: twentyacademy
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twentyacademy -d twentyacademy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres-data:
