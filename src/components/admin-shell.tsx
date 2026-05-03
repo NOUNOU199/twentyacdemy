@@ -5,6 +5,8 @@ import { signOut, useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import {
   BookOpen,
+  CalendarDays,
+  CalendarCheck,
   ClipboardList,
   GraduationCap,
   LayoutDashboard,
@@ -18,6 +20,8 @@ const navItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Etudiants", href: "/etudiants", icon: Users },
   { label: "Nouvelle inscription", href: "/etudiants/nouveau", icon: PlusCircle },
+  { label: "Presences", href: "/presences", icon: CalendarCheck },
+  { label: "Planning", href: "/planning", icon: CalendarDays },
   { label: "Classes", href: "/classes", icon: BookOpen },
   { label: "Enseignants", href: "/enseignants", icon: GraduationCap },
   { label: "Inscriptions en ligne", href: "/inscriptions", icon: ClipboardList },

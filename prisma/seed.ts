@@ -19,6 +19,7 @@ async function main() {
   await prisma.studentPayment.deleteMany();
   await prisma.subscription.deleteMany();
   await prisma.onlineRegistration.deleteMany();
+  await prisma.classSchedule.deleteMany();
   await prisma.class.deleteMany();
   await prisma.module.deleteMany();
   await prisma.level.deleteMany();
@@ -181,6 +182,32 @@ async function main() {
       },
     });
   }
+
+  await prisma.classSchedule.createMany({
+    data: [
+      {
+        classId: classes[0].id,
+        dayOfWeek: 1,
+        startTime: "17:00",
+        endTime: "18:30",
+        room: "Salle 1",
+      },
+      {
+        classId: classes[3].id,
+        dayOfWeek: 2,
+        startTime: "18:30",
+        endTime: "20:00",
+        room: "Salle 2",
+      },
+      {
+        classId: classes[4].id,
+        dayOfWeek: 4,
+        startTime: "16:00",
+        endTime: "17:30",
+        room: "Salle 1",
+      },
+    ],
+  });
 
   await prisma.onlineRegistration.createMany({
     data: [

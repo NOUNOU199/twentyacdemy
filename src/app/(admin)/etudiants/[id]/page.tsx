@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CalendarCheck, FileText, RefreshCcw } from "lucide-react";
-import { PaymentMethod } from "@/generated/prisma/client";
+import { Check, FileText, RefreshCcw, X } from "lucide-react";
+import { AttendanceStatus, PaymentMethod } from "@/generated/prisma/client";
 import { recordAttendance, renewSubscription } from "@/app/(admin)/etudiants/actions";
 import { formatDa, formatDate, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
@@ -12,6 +12,22 @@ export const dynamic = "force-dynamic";
 type StudentDetailsProps = {
   params: Promise<{ id: string }>;
 };
+
+function attendanceBadge(status: AttendanceStatus) {
+  if (status === AttendanceStatus.ABSENT) {
+    return {
+      label: "Absent",
+      className: "border-red-200 bg-red-50 text-red-700",
+      icon: <X className="size-3.5" />,
+    };
+  }
+
+  return {
+    label: "Present",
+    className: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    icon: <Check className="size-3.5" />,
+  };
+}
 
 export default async function StudentDetailsPage({ params }: StudentDetailsProps) {
   const { id } = await params;
@@ -159,13 +175,26 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
                         placeholder="Note optionnelle"
                         className="mb-2 h-9 w-full rounded-md border border-[var(--line)] bg-white px-2 text-sm"
                       />
-                      <button
-                        disabled={subscription.remainingSessions <= 0}
-                        className="flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-[var(--brand-blue)] px-3 text-sm font-semibold text-white disabled:bg-slate-300"
-                      >
-                        <CalendarCheck className="size-4" />
-                        Enregistrer seance
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          name="attendanceStatus"
+                          value={AttendanceStatus.PRESENT}
+                          disabled={subscription.remainingSessions <= 0}
+                          className="flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-emerald-600 px-3 text-sm font-semibold text-white disabled:bg-slate-300"
+                        >
+                          <Check className="size-4" />
+                          Present
+                        </button>
+                        <button
+                          name="attendanceStatus"
+                          value={AttendanceStatus.ABSENT}
+                          disabled={subscription.remainingSessions <= 0}
+                          className="flex min-h-10 w-full items-center justify-center gap-2 rounded-md bg-red-600 px-3 text-sm font-semibold text-white disabled:bg-slate-300"
+                        >
+                          <X className="size-4" />
+                          Absent
+                        </button>
+                      </div>
                     </form>
                   </div>
                   <div className="mt-4 rounded-md border border-[var(--line)]">
@@ -173,19 +202,27 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
                       Dates des seances de cet abonnement
                     </div>
                     <div className="grid grid-cols-2 gap-2 p-3 max-md:grid-cols-1">
-                      {subscription.attendances.map((attendance, attendanceIndex) => (
-                        <div
-                          key={attendance.id}
-                          className="flex items-center justify-between gap-3 rounded-md border border-slate-100 px-3 py-2 text-sm"
-                        >
-                          <span className="font-mono">
-                            #{subscription.attendances.length - attendanceIndex} - {formatDate(attendance.attendedAt)}
-                          </span>
-                          <span className="text-right text-xs text-[var(--muted)]">
-                            {attendance.notes ?? "Presence"}
-                          </span>
-                        </div>
-                      ))}
+                      {subscription.attendances.map((attendance, attendanceIndex) => {
+                        const badge = attendanceBadge(attendance.status);
+
+                        return (
+                          <div
+                            key={attendance.id}
+                            className="flex items-center justify-between gap-3 rounded-md border border-slate-100 px-3 py-2 text-sm"
+                          >
+                            <span className="font-mono">
+                              #{subscription.attendances.length - attendanceIndex} - {formatDate(attendance.attendedAt)}
+                            </span>
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-semibold ${badge.className}`}>
+                              {badge.icon}
+                              {badge.label}
+                            </span>
+                            <span className="text-right text-xs text-[var(--muted)]">
+                              {attendance.notes ?? "Aucune note"}
+                            </span>
+                          </div>
+                        );
+                      })}
                       {subscription.attendances.length === 0 ? (
                         <p className="text-sm text-[var(--muted)]">
                           Aucune seance datee pour cet abonnement.
@@ -204,12 +241,20 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
               <h2 className="font-semibold">Historique recent des seances</h2>
             </div>
             <div className="divide-y divide-[var(--line)]">
-              {student.attendances.map((attendance) => (
-                <div key={attendance.id} className="flex items-center justify-between px-5 py-3 text-sm">
-                  <span>{formatDate(attendance.attendedAt)}</span>
-                  <span className="text-[var(--muted)]">{attendance.notes ?? "Presence enregistree"}</span>
-                </div>
-              ))}
+              {student.attendances.map((attendance) => {
+                const badge = attendanceBadge(attendance.status);
+
+                return (
+                  <div key={attendance.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+                    <span>{formatDate(attendance.attendedAt)}</span>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs font-semibold ${badge.className}`}>
+                      {badge.icon}
+                      {badge.label}
+                    </span>
+                    <span className="text-[var(--muted)]">{attendance.notes ?? "Aucune note"}</span>
+                  </div>
+                );
+              })}
               {student.attendances.length === 0 ? (
                 <p className="px-5 py-4 text-sm text-[var(--muted)]">Aucune seance enregistree.</p>
               ) : null}

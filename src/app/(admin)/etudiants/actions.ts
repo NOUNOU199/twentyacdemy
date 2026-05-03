@@ -3,11 +3,19 @@
 import { addMonths } from "date-fns";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { PaymentMethod } from "@/generated/prisma/client";
+import { AttendanceStatus, PaymentMethod } from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/session";
 import { normalizeSchoolLevel } from "@/lib/school-levels";
 import { getSubscriptionStatus } from "@/lib/status";
+
+function parseSessionDate(value: string) {
+  if (!value) {
+    throw new Error("Date de seance obligatoire.");
+  }
+
+  return new Date(`${value}T00:00:00.000Z`);
+}
 
 export async function createStudentWithSubscription(formData: FormData) {
   await requireAdminSession();
@@ -93,7 +101,10 @@ export async function recordAttendance(formData: FormData) {
   const studentId = String(formData.get("studentId") ?? "");
   const subscriptionId = String(formData.get("subscriptionId") ?? "");
   const attendedAtValue = String(formData.get("attendedAt") ?? "");
-  const attendedAt = attendedAtValue ? new Date(attendedAtValue) : new Date();
+  const sessionDate = parseSessionDate(attendedAtValue);
+  const attendanceStatus = String(
+    formData.get("attendanceStatus") ?? AttendanceStatus.PRESENT,
+  ) as AttendanceStatus;
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
   const subscription = await prisma.subscription.findUnique({
@@ -104,6 +115,28 @@ export async function recordAttendance(formData: FormData) {
     throw new Error("Aucune seance restante.");
   }
 
+  const nextSessionDate = new Date(sessionDate);
+  nextSessionDate.setUTCDate(nextSessionDate.getUTCDate() + 1);
+
+  const existingAttendance = await prisma.sessionAttendance.findFirst({
+    where: {
+      subscriptionId,
+      OR: [
+        { sessionDate },
+        {
+          attendedAt: {
+            gte: sessionDate,
+            lt: nextSessionDate,
+          },
+        },
+      ],
+    },
+  });
+
+  if (existingAttendance) {
+    throw new Error("Cette seance est deja enregistree pour cette date.");
+  }
+
   const remainingSessions = subscription.remainingSessions - 1;
   const status = getSubscriptionStatus(subscription.expirationDate, remainingSessions);
 
@@ -112,7 +145,9 @@ export async function recordAttendance(formData: FormData) {
       data: {
         studentId,
         subscriptionId,
-        attendedAt,
+        sessionDate,
+        attendedAt: sessionDate,
+        status: attendanceStatus,
         notes,
       },
     }),

@@ -48,6 +48,11 @@ enum PayrollStatus {
   PAID
 }
 
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -152,10 +157,30 @@ model Class {
   teacher       Teacher @relation(fields: [teacherId], references: [id])
   subscriptions Subscription[]
   payrollLines  TeacherPayrollLine[]
+  schedules      ClassSchedule[]
 
   @@unique([moduleId, levelId, teacherId])
   @@index([teacherId])
   @@index([moduleId, levelId])
+}
+
+model ClassSchedule {
+  id        String   @id @default(cuid())
+  classId   String
+  dayOfWeek Int
+  startTime String
+  endTime   String
+  room      String?
+  notes     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([classId, dayOfWeek, startTime])
+  @@index([dayOfWeek, startTime])
+  @@index([classId])
 }
 
 model Subscription {
@@ -205,7 +230,9 @@ model SessionAttendance {
   id             String   @id @default(cuid())
   studentId      String
   subscriptionId String
+  sessionDate    DateTime? @db.Date
   attendedAt     DateTime @default(now())
+  status         AttendanceStatus @default(PRESENT)
   notes          String?
   createdAt      DateTime @default(now())
 
@@ -214,6 +241,7 @@ model SessionAttendance {
 
   @@index([attendedAt])
   @@index([subscriptionId])
+  @@unique([subscriptionId, sessionDate])
 }
 
 model OnlineRegistration {

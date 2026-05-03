@@ -23,6 +23,8 @@ export const config = {
     "/classes/:path*",
     "/enseignants/:path*",
     "/inscriptions/:path*",
+    "/presences/:path*",
+    "/planning/:path*",
     "/paiements-enseignants/:path*",
   ],
 };
