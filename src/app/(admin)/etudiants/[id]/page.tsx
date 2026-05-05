@@ -76,7 +76,7 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
   return (
     <main>
       <header className="border-b border-[var(--line)] bg-white px-7 py-5 max-sm:px-4">
-        <Link href="/etudiants" className="text-sm font-medium text-[var(--brand-blue)]">
+        <Link href="/etudiants" prefetch={false} className="text-sm font-medium text-[var(--brand-blue)]">
           Retour aux etudiants
         </Link>
         <div className="mt-3 flex items-start justify-between gap-4 max-md:flex-col">
@@ -92,6 +92,7 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
           {student.receipts[0] ? (
             <Link
               href={`/api/receipts/${student.receipts[0].id}`}
+              prefetch={false}
               target="_blank"
               className="flex h-10 items-center gap-2 rounded-md border border-[var(--line)] bg-white px-4 text-sm font-semibold"
             >

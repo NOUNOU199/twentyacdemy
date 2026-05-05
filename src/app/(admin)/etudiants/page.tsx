@@ -55,6 +55,7 @@ export default async function StudentsPage({ searchParams }: StudentsPageProps) 
         </div>
         <Link
           href="/etudiants/nouveau"
+          prefetch={false}
           className="flex h-10 items-center justify-center gap-2 rounded-md bg-[var(--brand-gold)] px-4 text-sm font-semibold text-[var(--brand-navy)]"
         >
           <PlusCircle className="size-4" />
@@ -98,6 +99,7 @@ export default async function StudentsPage({ searchParams }: StudentsPageProps) 
                       <td className="px-5 py-4">
                         <Link
                           href={`/etudiants/${student.id}`}
+                          prefetch={false}
                           className="font-semibold hover:text-[var(--brand-blue)]"
                         >
                           {fullName(student)}

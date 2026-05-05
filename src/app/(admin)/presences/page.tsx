@@ -292,6 +292,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
                   <div>
                     <Link
                       href={`/etudiants/${subscription.studentId}`}
+                      prefetch={false}
                       className="font-semibold hover:text-[var(--brand-blue)]"
                     >
                       {fullName(subscription.student)}
@@ -372,6 +373,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
                   </div>
                   <Link
                     href={`/presences?classId=${history.classId}&date=${history.dateValue}`}
+                    prefetch={false}
                     className="rounded-md border border-[var(--line)] px-3 py-2 text-xs font-semibold hover:bg-slate-50"
                   >
                     Revoir / corriger

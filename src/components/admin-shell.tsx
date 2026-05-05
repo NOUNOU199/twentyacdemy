@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { signOut, useSession } from "next-auth/react";
+import type { Session } from "next-auth";
+import { signOut } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import {
   BookOpen,
@@ -28,14 +29,18 @@ const navItems = [
   { label: "Paiements enseignants", href: "/paiements-enseignants", icon: WalletCards },
 ];
 
-export function AdminShell({ children }: { children: React.ReactNode }) {
+type AdminShellProps = {
+  children: React.ReactNode;
+  session: Session | null;
+};
+
+export function AdminShell({ children, session }: AdminShellProps) {
   const pathname = usePathname();
-  const { data: session } = useSession();
 
   return (
     <div className="grid min-h-screen grid-cols-[250px_1fr] bg-[var(--background)] text-[var(--foreground)] max-lg:grid-cols-1">
-      <aside className="flex flex-col bg-[var(--brand-navy)] px-5 py-6 text-white max-lg:hidden">
-        <Link href="/dashboard" className="mb-10 flex items-center gap-3">
+      <aside className="sticky top-0 flex h-screen flex-col bg-[var(--brand-navy)] px-5 py-6 text-white shadow-xl shadow-slate-900/10 max-lg:hidden">
+        <Link href="/dashboard" prefetch={false} className="mb-10 flex items-center gap-3">
           <div className="grid size-10 place-items-center rounded-lg bg-[var(--brand-gold)] text-base font-bold text-[var(--brand-navy)]">
             KA
           </div>
@@ -55,10 +60,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-sm transition ${
+                prefetch={false}
+                aria-current={active ? "page" : undefined}
+                className={`flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-sm transition duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-gold)] ${
                   active
-                    ? "bg-white/12 text-white"
-                    : "text-slate-300 hover:bg-white/8 hover:text-white"
+                    ? "bg-white/12 text-white shadow-inner"
+                    : "text-slate-300 hover:bg-white/8 hover:translate-x-0.5 hover:text-white"
                 }`}
               >
                 <item.icon className="size-4 shrink-0" />
@@ -86,9 +93,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-col">
         <div className="border-b border-[var(--line)] bg-white px-5 py-3 lg:hidden">
           <div className="flex items-center justify-between">
-            <Link href="/dashboard" className="font-semibold">Twenty Academy KAIS</Link>
+            <Link href="/dashboard" prefetch={false} className="font-semibold">Twenty Academy KAIS</Link>
             <Link
               href="/etudiants/nouveau"
+              prefetch={false}
               className="rounded-md bg-[var(--brand-gold)] px-3 py-2 text-sm font-semibold text-[var(--brand-navy)]"
             >
               Inscription
@@ -99,7 +107,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className="shrink-0 rounded-md border border-[var(--line)] px-3 py-2 text-sm"
+                prefetch={false}
+                className={`shrink-0 rounded-md border px-3 py-2 text-sm ${
+                  pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href))
+                    ? "border-[var(--brand-blue)] bg-blue-50 text-[var(--brand-blue)]"
+                    : "border-[var(--line)]"
+                }`}
               >
                 {item.label}
               </Link>

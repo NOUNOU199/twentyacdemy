@@ -87,13 +87,15 @@ async function getDashboardData() {
       include: {
         classes: {
           include: {
-            module: true,
-            level: true,
-            subscriptions: {
-              where: {
-                startDate: { lte: monthEnd },
-                expirationDate: { gte: monthStart },
-                status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+            _count: {
+              select: {
+                subscriptions: {
+                  where: {
+                    startDate: { lte: monthEnd },
+                    expirationDate: { gte: monthStart },
+                    status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+                  },
+                },
               },
             },
           },
@@ -111,7 +113,7 @@ async function getDashboardData() {
   const payrollPreview = teachers
     .map((teacher) => {
       const classes = teacher.classes.map((classItem) => {
-        const activeSubscriptions = classItem.subscriptions.length;
+        const activeSubscriptions = classItem._count.subscriptions;
         const due = activeSubscriptions * Number(classItem.teacherRatePerStudent);
 
         return {
@@ -190,6 +192,7 @@ export default async function DashboardPage() {
         <div className="flex items-center gap-3">
           <Link
             href="/etudiants"
+            prefetch={false}
             className="flex h-10 w-72 items-center gap-2 rounded-md border border-[var(--line)] bg-white px-3 text-sm text-[var(--muted)] max-sm:w-full"
           >
             <Search className="size-4" />
@@ -197,6 +200,7 @@ export default async function DashboardPage() {
           </Link>
           <Link
             href="/etudiants/nouveau"
+            prefetch={false}
             className="flex h-10 items-center gap-2 rounded-md bg-[var(--brand-gold)] px-4 text-sm font-semibold text-[var(--brand-navy)] shadow-sm"
           >
             <CheckCircle2 className="size-4" />
@@ -233,6 +237,7 @@ export default async function DashboardPage() {
               </div>
               <Link
                 href="/etudiants"
+                prefetch={false}
                 className="rounded-md border border-[var(--line)] px-3 py-2 text-sm font-medium"
               >
                 Voir tout
@@ -262,6 +267,7 @@ export default async function DashboardPage() {
                         <td className="px-5 py-4">
                           <Link
                             href={`/etudiants/${subscription.studentId}`}
+                            prefetch={false}
                             className="font-semibold hover:text-[var(--brand-blue)]"
                           >
                             {fullName(subscription.student)}
@@ -345,6 +351,7 @@ export default async function DashboardPage() {
                   <Link
                     key={item.id}
                     href="/inscriptions"
+                    prefetch={false}
                     className="flex items-center justify-between gap-3 px-5 py-4 hover:bg-slate-50"
                   >
                     <div>

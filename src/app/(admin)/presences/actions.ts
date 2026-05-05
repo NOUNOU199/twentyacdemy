@@ -107,8 +107,5 @@ export async function saveClassAttendance(formData: FormData) {
   revalidatePath("/presences");
   revalidatePath("/dashboard");
   revalidatePath("/etudiants");
-  for (const subscription of subscriptions) {
-    revalidatePath(`/etudiants/${subscription.studentId}`);
-  }
   redirect(`/presences?classId=${classId}&date=${sessionDateValue}&saved=1`);
 }
