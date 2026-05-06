@@ -39,6 +39,7 @@ async function getDashboardData() {
   ] = await Promise.all([
     prisma.student.count({
       where: {
+        isActive: true,
         subscriptions: {
           some: {
             status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
@@ -48,12 +49,14 @@ async function getDashboardData() {
     }),
     prisma.subscription.count({
       where: {
+        student: { isActive: true },
         status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
         expirationDate: { lte: inSevenDays, gte: today },
       },
     }),
     prisma.subscription.count({
       where: {
+        student: { isActive: true },
         OR: [
           { status: SubscriptionStatus.EXPIRED },
           { expirationDate: { lt: today } },
@@ -69,6 +72,7 @@ async function getDashboardData() {
     prisma.class.count({ where: { isActive: true } }),
     prisma.teacher.count({ where: { isActive: true } }),
     prisma.subscription.findMany({
+      where: { student: { isActive: true } },
       take: 6,
       orderBy: { createdAt: "desc" },
       include: {
@@ -94,6 +98,7 @@ async function getDashboardData() {
                     startDate: { lte: monthEnd },
                     expirationDate: { gte: monthStart },
                     status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+                    student: { isActive: true },
                   },
                 },
               },

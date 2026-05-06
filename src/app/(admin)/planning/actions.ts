@@ -28,6 +28,49 @@ function validateScheduleTime(startTime: string, endTime: string) {
   }
 }
 
+async function assertRoomIsAvailable({
+  dayOfWeek,
+  startTime,
+  endTime,
+  room,
+  scheduleId,
+}: {
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+  room: string | null;
+  scheduleId?: string;
+}) {
+  if (!room) return;
+
+  const prisma = getPrisma();
+  const conflictingSchedule = await prisma.classSchedule.findFirst({
+    where: {
+      isActive: true,
+      dayOfWeek,
+      room: { equals: room, mode: "insensitive" },
+      id: scheduleId ? { not: scheduleId } : undefined,
+      startTime: { lt: endTime },
+      endTime: { gt: startTime },
+    },
+    include: {
+      class: {
+        include: {
+          module: true,
+          level: true,
+          teacher: true,
+        },
+      },
+    },
+  });
+
+  if (conflictingSchedule) {
+    throw new Error(
+      `Salle deja occupee par ${conflictingSchedule.class.module.name} - ${conflictingSchedule.class.level.name}.`,
+    );
+  }
+}
+
 export async function createScheduleSlot(formData: FormData) {
   await requireAdminSession();
   const prisma = getPrisma();
@@ -43,6 +86,23 @@ export async function createScheduleSlot(formData: FormData) {
   if (!classId) {
     throw new Error("Classe obligatoire.");
   }
+
+  const classItem = await prisma.class.findFirst({
+    where: {
+      id: classId,
+      isActive: true,
+      module: { isActive: true },
+      level: { isActive: true },
+      teacher: { isActive: true },
+    },
+    select: { id: true },
+  });
+
+  if (!classItem) {
+    throw new Error("Classe invalide ou inactive.");
+  }
+
+  await assertRoomIsAvailable({ dayOfWeek, startTime, endTime, room });
 
   await prisma.classSchedule.upsert({
     where: {
@@ -88,6 +148,23 @@ export async function updateScheduleSlot(formData: FormData) {
     throw new Error("Creneau invalide.");
   }
 
+  const classItem = await prisma.class.findFirst({
+    where: {
+      id: classId,
+      isActive: true,
+      module: { isActive: true },
+      level: { isActive: true },
+      teacher: { isActive: true },
+    },
+    select: { id: true },
+  });
+
+  if (!classItem) {
+    throw new Error("Classe invalide ou inactive.");
+  }
+
+  await assertRoomIsAvailable({ dayOfWeek, startTime, endTime, room, scheduleId });
+
   await prisma.classSchedule.update({
     where: { id: scheduleId },
     data: {
@@ -113,8 +190,9 @@ export async function deleteScheduleSlot(formData: FormData) {
     throw new Error("Creneau invalide.");
   }
 
-  await prisma.classSchedule.delete({
+  await prisma.classSchedule.update({
     where: { id: scheduleId },
+    data: { isActive: false },
   });
 
   revalidatePath("/planning");

@@ -3,19 +3,14 @@
 import { addMonths } from "date-fns";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { AttendanceStatus, PaymentMethod } from "@/generated/prisma/client";
+import {
+  PaymentMethod,
+  SubscriptionStatus,
+} from "@/generated/prisma/client";
 import { getPrisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/session";
 import { normalizeSchoolLevel } from "@/lib/school-levels";
 import { getSubscriptionStatus } from "@/lib/status";
-
-function parseSessionDate(value: string) {
-  if (!value) {
-    throw new Error("Date de seance obligatoire.");
-  }
-
-  return new Date(`${value}T00:00:00.000Z`);
-}
 
 export async function createStudentWithSubscription(formData: FormData) {
   await requireAdminSession();
@@ -38,6 +33,30 @@ export async function createStudentWithSubscription(formData: FormData) {
 
   if (!firstName || !lastName || !classId || !parentPhone || !schoolLevel) {
     throw new Error("Informations etudiant incompletes.");
+  }
+
+  const [level, classItem] = await Promise.all([
+    prisma.level.findFirst({
+      where: { name: { equals: schoolLevel, mode: "insensitive" }, isActive: true },
+    }),
+    prisma.class.findFirst({
+      where: {
+        id: classId,
+        isActive: true,
+        module: { isActive: true },
+        level: { isActive: true },
+        teacher: { isActive: true },
+      },
+      include: { level: true },
+    }),
+  ]);
+
+  if (!level || !classItem) {
+    throw new Error("Niveau ou classe invalide.");
+  }
+
+  if (classItem.level.name.toLowerCase() !== level.name.toLowerCase()) {
+    throw new Error("Le niveau de l'etudiant doit correspondre au niveau de la classe.");
   }
 
   const student = await prisma.$transaction(async (tx) => {
@@ -95,74 +114,81 @@ export async function createStudentWithSubscription(formData: FormData) {
   redirect(`/etudiants/${student.id}`);
 }
 
-export async function recordAttendance(formData: FormData) {
+export async function updateStudent(formData: FormData) {
   await requireAdminSession();
   const prisma = getPrisma();
   const studentId = String(formData.get("studentId") ?? "");
-  const subscriptionId = String(formData.get("subscriptionId") ?? "");
-  const attendedAtValue = String(formData.get("attendedAt") ?? "");
-  const sessionDate = parseSessionDate(attendedAtValue);
-  const attendanceStatus = String(
-    formData.get("attendanceStatus") ?? AttendanceStatus.PRESENT,
-  ) as AttendanceStatus;
+  const firstName = String(formData.get("firstName") ?? "").trim();
+  const lastName = String(formData.get("lastName") ?? "").trim();
+  const birthDate = new Date(String(formData.get("birthDate")));
+  const schoolLevel = normalizeSchoolLevel(String(formData.get("schoolLevel") ?? ""));
+  const parentName = String(formData.get("parentName") ?? "").trim();
+  const parentPhone = String(formData.get("parentPhone") ?? "").trim();
+  const parentEmail = String(formData.get("parentEmail") ?? "").trim() || null;
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
-  const subscription = await prisma.subscription.findUnique({
-    where: { id: subscriptionId },
-  });
-
-  if (!subscription || subscription.remainingSessions <= 0) {
-    throw new Error("Aucune seance restante.");
+  if (!studentId || !firstName || !lastName || !parentName || !parentPhone || !schoolLevel) {
+    throw new Error("Informations etudiant incompletes.");
   }
 
-  const nextSessionDate = new Date(sessionDate);
-  nextSessionDate.setUTCDate(nextSessionDate.getUTCDate() + 1);
+  const level = await prisma.level.findFirst({
+    where: { name: { equals: schoolLevel, mode: "insensitive" }, isActive: true },
+  });
 
-  const existingAttendance = await prisma.sessionAttendance.findFirst({
-    where: {
-      subscriptionId,
-      OR: [
-        { sessionDate },
-        {
-          attendedAt: {
-            gte: sessionDate,
-            lt: nextSessionDate,
-          },
-        },
-      ],
+  if (!level) {
+    throw new Error("Niveau scolaire invalide.");
+  }
+
+  await prisma.student.update({
+    where: { id: studentId },
+    data: {
+      firstName,
+      lastName,
+      birthDate,
+      schoolLevel: level.name,
+      parentName,
+      parentPhone,
+      parentEmail,
+      notes,
     },
   });
 
-  if (existingAttendance) {
-    throw new Error("Cette seance est deja enregistree pour cette date.");
+  revalidatePath("/dashboard");
+  revalidatePath("/etudiants");
+  revalidatePath(`/etudiants/${studentId}`);
+}
+
+export async function archiveStudent(formData: FormData) {
+  await requireAdminSession();
+  const prisma = getPrisma();
+  const studentId = String(formData.get("studentId") ?? "");
+
+  if (!studentId) {
+    throw new Error("Etudiant invalide.");
   }
 
-  const remainingSessions = subscription.remainingSessions - 1;
-  const status = getSubscriptionStatus(subscription.expirationDate, remainingSessions);
-
   await prisma.$transaction([
-    prisma.sessionAttendance.create({
-      data: {
-        studentId,
-        subscriptionId,
-        sessionDate,
-        attendedAt: sessionDate,
-        status: attendanceStatus,
-        notes,
-      },
+    prisma.student.update({
+      where: { id: studentId },
+      data: { isActive: false },
     }),
-    prisma.subscription.update({
-      where: { id: subscriptionId },
+    prisma.subscription.updateMany({
+      where: {
+        studentId,
+        status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+      },
       data: {
-        remainingSessions,
-        status,
+        status: SubscriptionStatus.CANCELLED,
+        remainingSessions: 0,
       },
     }),
   ]);
 
   revalidatePath("/dashboard");
   revalidatePath("/etudiants");
-  revalidatePath(`/etudiants/${studentId}`);
+  revalidatePath("/presences");
+  revalidatePath("/paiements-enseignants");
+  redirect("/etudiants");
 }
 
 export async function renewSubscription(formData: FormData) {
@@ -173,9 +199,56 @@ export async function renewSubscription(formData: FormData) {
   const startDate = new Date(String(formData.get("startDate")));
   const durationMonths = Number(formData.get("durationMonths") ?? 1);
   const totalSessions = Number(formData.get("totalSessions") ?? 12);
-  const amountPaid = String(formData.get("amountPaid") ?? "0");
+  const amountPaid = Number(formData.get("amountPaid") ?? 0);
   const method = String(formData.get("method") ?? PaymentMethod.CASH) as PaymentMethod;
   const expirationDate = addMonths(startDate, durationMonths);
+
+  if (!studentId || !classId) {
+    throw new Error("Etudiant ou classe manquant.");
+  }
+
+  if (!Number.isFinite(amountPaid) || amountPaid < 0) {
+    throw new Error("Montant paye invalide. Saisissez un montant positif en DA.");
+  }
+
+  if (!Number.isFinite(totalSessions) || totalSessions <= 0 || !Number.isFinite(durationMonths) || durationMonths <= 0) {
+    throw new Error("Duree ou nombre de seances invalide.");
+  }
+
+  const [student, classItem, existingActiveSubscription] = await Promise.all([
+    prisma.student.findFirst({
+      where: { id: studentId, isActive: true },
+    }),
+    prisma.class.findFirst({
+      where: {
+        id: classId,
+        isActive: true,
+        module: { isActive: true },
+        level: { isActive: true },
+        teacher: { isActive: true },
+      },
+      include: { level: true },
+    }),
+    prisma.subscription.findFirst({
+      where: {
+        studentId,
+        classId,
+        status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+      },
+    }),
+  ]);
+
+  if (!student || !classItem) {
+    throw new Error("Etudiant ou classe invalide.");
+  }
+
+  if (existingActiveSubscription) {
+    throw new Error("Impossible d'ajouter cette classe: l'etudiant y est deja inscrit avec un abonnement actif.");
+  }
+
+  if (classItem.level.name.toLowerCase() !== student.schoolLevel.toLowerCase()) {
+    throw new Error("La classe choisie doit correspondre au niveau de l'etudiant.");
+  }
 
   const subscription = await prisma.subscription.create({
     data: {
@@ -186,12 +259,12 @@ export async function renewSubscription(formData: FormData) {
       durationMonths,
       totalSessions,
       remainingSessions: totalSessions,
-      amountPaid,
+      amountPaid: amountPaid.toFixed(2),
       status: getSubscriptionStatus(expirationDate, totalSessions),
       payments: {
         create: {
           studentId,
-          amount: amountPaid,
+          amount: amountPaid.toFixed(2),
           method,
           paidAt: startDate,
         },
@@ -203,7 +276,7 @@ export async function renewSubscription(formData: FormData) {
     data: {
       studentId,
       subscriptionId: subscription.id,
-      amount: amountPaid,
+      amount: amountPaid.toFixed(2),
       issuedAt: startDate,
       signedBy: "Administration",
     },
@@ -212,4 +285,42 @@ export async function renewSubscription(formData: FormData) {
   revalidatePath("/dashboard");
   revalidatePath("/etudiants");
   revalidatePath(`/etudiants/${studentId}`);
+  revalidatePath("/paiements-enseignants");
+}
+
+export async function cancelStudentSubscription(formData: FormData) {
+  await requireAdminSession();
+  const prisma = getPrisma();
+  const studentId = String(formData.get("studentId") ?? "");
+  const subscriptionId = String(formData.get("subscriptionId") ?? "");
+
+  if (!studentId || !subscriptionId) {
+    throw new Error("Abonnement invalide.");
+  }
+
+  const subscription = await prisma.subscription.findFirst({
+    where: {
+      id: subscriptionId,
+      studentId,
+      status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+    },
+  });
+
+  if (!subscription) {
+    throw new Error("Cette classe est deja retiree ou expiree.");
+  }
+
+  await prisma.subscription.update({
+    where: { id: subscription.id },
+    data: {
+      status: SubscriptionStatus.CANCELLED,
+      remainingSessions: 0,
+    },
+  });
+
+  revalidatePath("/dashboard");
+  revalidatePath("/etudiants");
+  revalidatePath(`/etudiants/${studentId}`);
+  revalidatePath("/presences");
+  revalidatePath("/paiements-enseignants");
 }

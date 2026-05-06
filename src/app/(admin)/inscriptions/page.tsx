@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PaymentMethod } from "@/generated/prisma/client";
 import {
   refuseOnlineRegistration,
@@ -30,7 +31,12 @@ export default async function OnlineRegistrationsPage() {
       orderBy: [{ status: "asc" }, { createdAt: "desc" }],
     }),
     prisma.class.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        module: { isActive: true },
+        level: { isActive: true },
+        teacher: { isActive: true },
+      },
       include: { module: true, level: true, teacher: true },
       orderBy: [{ module: { name: "asc" } }, { level: { order: "asc" } }],
     }),
@@ -38,7 +44,7 @@ export default async function OnlineRegistrationsPage() {
 
   return (
     <main>
-      <header className="border-b border-[var(--line)] bg-white px-7 py-5 max-sm:px-4">
+      <header className="border-b border-[var(--line)] bg-white px-5 py-4 max-sm:px-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-blue)]">
           Inscriptions en ligne
         </p>
@@ -48,9 +54,13 @@ export default async function OnlineRegistrationsPage() {
         </p>
       </header>
 
-      <section className="space-y-4 px-7 py-6 max-sm:px-4">
+      <section className="space-y-4 px-5 py-4 max-sm:px-4">
         {registrations.map((registration) => {
           const requestedModules = getRequestedModules(registration.requestedModules);
+          const matchingClasses = classes.filter(
+            (classItem) =>
+              classItem.level.name.toLowerCase() === registration.schoolLevel.toLowerCase(),
+          );
 
           return (
           <article key={registration.id} className="rounded-lg border border-[var(--line)] bg-white shadow-sm">
@@ -109,6 +119,34 @@ export default async function OnlineRegistrationsPage() {
               </span>
             </div>
 
+            {registration.status === "VALIDEE" ? (
+              <div className="border-t border-[var(--line)] bg-emerald-50 px-5 py-4 text-sm text-emerald-800">
+                <p className="font-semibold">Etudiant ajoute avec succes.</p>
+                <p className="mt-1">
+                  Cette demande est verrouillee: elle ne peut plus etre refusee.
+                  {registration.validatedStudentId ? (
+                    <>
+                      {" "}
+                      <Link
+                        href={`/etudiants/${registration.validatedStudentId}`}
+                        prefetch={false}
+                        className="font-semibold underline"
+                      >
+                        Ouvrir la fiche etudiant
+                      </Link>
+                    </>
+                  ) : null}
+                </p>
+              </div>
+            ) : null}
+
+            {registration.status === "REFUSEE" ? (
+              <div className="border-t border-[var(--line)] bg-red-50 px-5 py-4 text-sm text-red-800">
+                <p className="font-semibold">Demande refusee.</p>
+                <p className="mt-1">{registration.refusalNote ?? "Aucune note de refus."}</p>
+              </div>
+            ) : null}
+
             {registration.status === "EN_ATTENTE" ? (
               <div className="grid grid-cols-[1fr_280px] gap-4 p-5 max-xl:grid-cols-1">
                 <form action={validateOnlineRegistration} className="grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
@@ -116,11 +154,14 @@ export default async function OnlineRegistrationsPage() {
                   <label className="text-sm font-medium lg:col-span-2">
                     Classe exacte
                     <select name="classId" className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3 text-sm">
-                      {classes.map((classItem) => (
+                      {matchingClasses.map((classItem) => (
                         <option key={classItem.id} value={classItem.id}>
                           {classItem.module.name} - {classItem.level.name} - Pr. {fullName(classItem.teacher)}
                         </option>
                       ))}
+                      {matchingClasses.length === 0 ? (
+                        <option value="">Aucune classe active pour ce niveau</option>
+                      ) : null}
                     </select>
                   </label>
                   <label className="text-sm font-medium">
@@ -147,7 +188,10 @@ export default async function OnlineRegistrationsPage() {
                       <option value={PaymentMethod.CHECK}>Cheque</option>
                     </select>
                   </label>
-                  <button className="self-end rounded-md bg-[var(--brand-green)] px-4 py-3 text-sm font-semibold text-white">
+                  <button
+                    disabled={matchingClasses.length === 0}
+                    className="self-end rounded-md bg-[var(--brand-green)] px-4 py-3 text-sm font-semibold text-white disabled:bg-slate-300"
+                  >
                     Valider
                   </button>
                 </form>

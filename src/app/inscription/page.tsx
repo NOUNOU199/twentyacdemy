@@ -1,15 +1,20 @@
 import { submitOnlineRegistration } from "@/app/inscription/actions";
-import { LevelPicker } from "@/components/level-picker";
 import { getPrisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
 export default async function PublicRegistrationPage() {
   const prisma = getPrisma();
-  const modules = await prisma.module.findMany({
-    where: { isActive: true },
-    orderBy: { name: "asc" },
-  });
+  const [modules, levels] = await Promise.all([
+    prisma.module.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.level.findMany({
+      where: { isActive: true },
+      orderBy: [{ order: "asc" }, { name: "asc" }],
+    }),
+  ]);
 
   return (
     <main className="min-h-screen bg-[var(--background)] px-4 py-8 text-[var(--foreground)]">
@@ -41,7 +46,21 @@ export default async function PublicRegistrationPage() {
               <input type="date" name="birthDate" required className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3" />
             </label>
             <div className="md:col-span-2">
-              <LevelPicker name="schoolLevel" />
+              <label className="block text-sm font-medium">
+                Niveau scolaire
+                <select
+                  name="schoolLevel"
+                  required
+                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3"
+                >
+                  <option value="">Choisir un niveau</option>
+                  {levels.map((level) => (
+                    <option key={level.id} value={level.name}>
+                      {level.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
 

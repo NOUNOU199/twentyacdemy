@@ -107,6 +107,16 @@ export async function createClass(formData: FormData) {
     throw new Error("Module, niveau et enseignant sont obligatoires.");
   }
 
+  const [module, level, teacher] = await Promise.all([
+    prisma.module.findFirst({ where: { id: moduleId, isActive: true } }),
+    prisma.level.findFirst({ where: { id: levelId, isActive: true } }),
+    prisma.teacher.findFirst({ where: { id: teacherId, isActive: true } }),
+  ]);
+
+  if (!module || !level || !teacher) {
+    throw new Error("Module, niveau ou enseignant inactif.");
+  }
+
   await prisma.class.upsert({
     where: {
       moduleId_levelId_teacherId: {
@@ -132,5 +142,67 @@ export async function createClass(formData: FormData) {
   });
   revalidatePath("/classes");
   revalidatePath("/dashboard");
+  revalidatePath("/etudiants/nouveau");
+}
+
+export async function archiveModule(formData: FormData) {
+  await requireAdminSession();
+  const prisma = getPrisma();
+  const moduleId = String(formData.get("moduleId") ?? "");
+
+  if (!moduleId) {
+    throw new Error("Module invalide.");
+  }
+
+  await prisma.$transaction([
+    prisma.module.update({
+      where: { id: moduleId },
+      data: { isActive: false },
+    }),
+    prisma.class.updateMany({
+      where: { moduleId },
+      data: { isActive: false },
+    }),
+    prisma.classSchedule.updateMany({
+      where: { class: { moduleId } },
+      data: { isActive: false },
+    }),
+  ]);
+
+  revalidatePath("/classes");
+  revalidatePath("/dashboard");
+  revalidatePath("/planning");
+  revalidatePath("/inscription");
+  revalidatePath("/etudiants/nouveau");
+}
+
+export async function archiveLevel(formData: FormData) {
+  await requireAdminSession();
+  const prisma = getPrisma();
+  const levelId = String(formData.get("levelId") ?? "");
+
+  if (!levelId) {
+    throw new Error("Niveau invalide.");
+  }
+
+  await prisma.$transaction([
+    prisma.level.update({
+      where: { id: levelId },
+      data: { isActive: false },
+    }),
+    prisma.class.updateMany({
+      where: { levelId },
+      data: { isActive: false },
+    }),
+    prisma.classSchedule.updateMany({
+      where: { class: { levelId } },
+      data: { isActive: false },
+    }),
+  ]);
+
+  revalidatePath("/classes");
+  revalidatePath("/dashboard");
+  revalidatePath("/planning");
+  revalidatePath("/inscription");
   revalidatePath("/etudiants/nouveau");
 }

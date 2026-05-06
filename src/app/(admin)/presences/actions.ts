@@ -7,6 +7,7 @@ import {
   SubscriptionStatus,
 } from "@/generated/prisma/client";
 import { nextUtcDay, parseInputDate } from "@/lib/dates";
+import { fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/session";
 import { getSubscriptionStatus } from "@/lib/status";
@@ -34,10 +35,18 @@ export async function saveClassAttendance(formData: FormData) {
     where: {
       id: { in: subscriptionIds },
       classId,
+      student: { isActive: true },
       startDate: { lte: nextSessionDate },
       expirationDate: { gte: sessionDate },
     },
+    include: { student: true },
   });
+
+  if (subscriptions.length !== subscriptionIds.length) {
+    throw new Error(
+      "La liste de presence n'est plus a jour. Rechargez la page: un etudiant a peut-etre ete ajoute, retire ou expire pour cette classe/date.",
+    );
+  }
 
   await prisma.$transaction(async (tx) => {
     for (const subscription of subscriptions) {
@@ -45,54 +54,63 @@ export async function saveClassAttendance(formData: FormData) {
         formData.get(`attendanceStatus_${subscription.id}`),
       );
       const notes = String(formData.get(`notes_${subscription.id}`) ?? "").trim() || null;
-
-      const existingAttendance = await tx.sessionAttendance.findFirst({
+      const existingAttendance = await tx.sessionAttendance.findUnique({
         where: {
-          subscriptionId: subscription.id,
-          OR: [
-            { sessionDate },
-            {
-              attendedAt: {
-                gte: sessionDate,
-                lt: nextSessionDate,
-              },
-            },
-          ],
+          subscriptionId_sessionDate: {
+            subscriptionId: subscription.id,
+            sessionDate,
+          },
         },
       });
+
+      const presentAttendancesWithoutThisSession = await tx.sessionAttendance.count({
+        where: {
+          subscriptionId: subscription.id,
+          status: AttendanceStatus.PRESENT,
+          id: existingAttendance ? { not: existingAttendance.id } : undefined,
+        },
+      });
+
+      if (
+        attendanceStatus === AttendanceStatus.PRESENT &&
+        presentAttendancesWithoutThisSession >= subscription.totalSessions
+      ) {
+        throw new Error(
+          `${fullName(subscription.student)} n'a plus de seances restantes. Marquez-le absent, renouvelez son abonnement, ou corrigez une ancienne presence.`,
+        );
+      }
+
+      if (subscription.status === SubscriptionStatus.CANCELLED) {
+        throw new Error(
+          `${fullName(subscription.student)} a un abonnement annule. Rechargez la page avant de valider cette presence.`,
+        );
+      }
 
       if (existingAttendance) {
         await tx.sessionAttendance.update({
           where: { id: existingAttendance.id },
+          data: { sessionDate, attendedAt: sessionDate, status: attendanceStatus, notes },
+        });
+      } else {
+        await tx.sessionAttendance.create({
           data: {
+            studentId: subscription.studentId,
+            subscriptionId: subscription.id,
             sessionDate,
             attendedAt: sessionDate,
             status: attendanceStatus,
             notes,
           },
         });
-        continue;
       }
 
-      if (
-        subscription.remainingSessions <= 0 ||
-        subscription.status === SubscriptionStatus.CANCELLED
-      ) {
-        continue;
-      }
-
-      const remainingSessions = subscription.remainingSessions - 1;
-
-      await tx.sessionAttendance.create({
-        data: {
-          studentId: subscription.studentId,
+      const presentAttendances = await tx.sessionAttendance.count({
+        where: {
           subscriptionId: subscription.id,
-          sessionDate,
-          attendedAt: sessionDate,
-          status: attendanceStatus,
-          notes,
+          status: AttendanceStatus.PRESENT,
         },
       });
+      const remainingSessions = Math.max(0, subscription.totalSessions - presentAttendances);
 
       await tx.subscription.update({
         where: { id: subscription.id },

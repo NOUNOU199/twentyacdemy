@@ -5,31 +5,55 @@ import { PaymentMethod, PayrollStatus, SubscriptionStatus } from "@/generated/pr
 import { getPrisma } from "@/lib/prisma";
 import { requireAdminSession } from "@/lib/session";
 
+function getMonthRange(year: number, month: number) {
+  const monthStart = new Date(year, month - 1, 1);
+  const monthEnd = new Date(year, month, 0, 23, 59, 59);
+
+  return { monthStart, monthEnd };
+}
+
+function decimalString(value: number) {
+  return value.toFixed(2);
+}
+
 function payrollStatus(grossDue: number, amountPaid: number) {
   if (amountPaid >= grossDue && grossDue > 0) return PayrollStatus.PAID;
   if (amountPaid > 0) return PayrollStatus.PARTIAL;
   return PayrollStatus.DRAFT;
 }
 
-export async function generateTeacherPayroll(formData: FormData) {
-  await requireAdminSession();
+async function syncTeacherPayrollPeriod({
+  teacherId,
+  year,
+  month,
+  forceRecalculate,
+}: {
+  teacherId: string;
+  year: number;
+  month: number;
+  forceRecalculate: boolean;
+}) {
   const prisma = getPrisma();
-  const year = Number(formData.get("year"));
-  const month = Number(formData.get("month"));
-  const forceRecalculate = formData.get("forceRecalculate") === "on";
-  const monthStart = new Date(year, month - 1, 1);
-  const monthEnd = new Date(year, month, 0, 23, 59, 59);
+  const { monthStart } = getMonthRange(year, month);
 
-  const teachers = await prisma.teacher.findMany({
-    where: { isActive: true },
+  const teacher = await prisma.teacher.findFirst({
+    where: { id: teacherId, isActive: true },
     include: {
       classes: {
+        where: {
+          isActive: true,
+          module: { isActive: true },
+          level: { isActive: true },
+        },
         include: {
+          module: true,
+          level: true,
           subscriptions: {
             where: {
-              startDate: { lte: monthEnd },
+              student: { isActive: true },
+              status: { not: SubscriptionStatus.CANCELLED },
+              startDate: { lte: monthStart },
               expirationDate: { gte: monthStart },
-              status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
             },
           },
         },
@@ -37,123 +61,116 @@ export async function generateTeacherPayroll(formData: FormData) {
     },
   });
 
-  await prisma.$transaction(async (tx) => {
-    for (const teacher of teachers) {
-      const lines = teacher.classes
-        .map((classItem) => {
-          const activeStudents = classItem.subscriptions.length;
-          const rate = Number(classItem.teacherRatePerStudent);
-          const subtotal = activeStudents * rate;
+  if (!teacher) {
+    throw new Error("Enseignant introuvable.");
+  }
 
-          return {
-            classId: classItem.id,
-            activeStudents,
-            ratePerStudent: String(rate),
-            subtotal: String(subtotal),
-          };
+  const lines = teacher.classes
+    .map((classItem) => {
+      const activeStudents = classItem.subscriptions.length;
+      const ratePerStudent = Number(classItem.teacherRatePerStudent);
+      const subtotal = activeStudents * ratePerStudent;
+
+      return {
+        classId: classItem.id,
+        activeStudents,
+        ratePerStudent,
+        subtotal,
+      };
+    })
+    .filter((line) => line.activeStudents > 0);
+
+  const grossDue = lines.reduce((sum, line) => sum + line.subtotal, 0);
+
+  return prisma.$transaction(async (tx) => {
+    const existingPeriod = await tx.teacherPayrollPeriod.findUnique({
+      where: {
+        teacherId_year_month: {
+          teacherId,
+          year,
+          month,
+        },
+      },
+    });
+
+    if (existingPeriod?.lockedAt && !forceRecalculate) {
+      return existingPeriod.id;
+    }
+
+    if (!existingPeriod && grossDue <= 0) {
+      return null;
+    }
+
+    const amountPaid = Number(existingPeriod?.amountPaid ?? 0);
+
+    const period = existingPeriod
+      ? await tx.teacherPayrollPeriod.update({
+          where: { id: existingPeriod.id },
+          data: {
+            grossDue: decimalString(grossDue),
+            status: payrollStatus(grossDue, amountPaid),
+            lockedAt:
+              amountPaid >= grossDue && grossDue > 0
+                ? (existingPeriod.lockedAt ?? new Date())
+                : null,
+          },
         })
-        .filter((line) => Number(line.subtotal) > 0);
-
-      const grossDue = lines.reduce((sum, line) => sum + Number(line.subtotal), 0);
-
-      if (grossDue <= 0) {
-        continue;
-      }
-
-      const existingPeriod = await tx.teacherPayrollPeriod.findUnique({
-        where: {
-          teacherId_year_month: {
-            teacherId: teacher.id,
+      : await tx.teacherPayrollPeriod.create({
+          data: {
+            teacherId,
             year,
             month,
+            grossDue: decimalString(grossDue),
+            amountPaid: "0",
+            status: PayrollStatus.DRAFT,
           },
-        },
-      });
+        });
 
-      const amountPaid = Number(existingPeriod?.amountPaid ?? 0);
+    await tx.teacherPayrollLine.deleteMany({
+      where: { payrollPeriodId: period.id },
+    });
 
-      if (existingPeriod?.lockedAt && !forceRecalculate) {
-        continue;
-      }
-
-      const period = existingPeriod
-        ? await tx.teacherPayrollPeriod.update({
-            where: { id: existingPeriod.id },
-            data: {
-              grossDue: String(grossDue),
-              status: payrollStatus(grossDue, amountPaid),
-            },
-          })
-        : await tx.teacherPayrollPeriod.create({
-            data: {
-              teacherId: teacher.id,
-              year,
-              month,
-              grossDue: String(grossDue),
-              status: PayrollStatus.DRAFT,
-            },
-          });
-
-      await tx.teacherPayrollLine.deleteMany({
-        where: { payrollPeriodId: period.id },
-      });
-
+    if (lines.length > 0) {
       await tx.teacherPayrollLine.createMany({
         data: lines.map((line) => ({
           payrollPeriodId: period.id,
-          ...line,
+          classId: line.classId,
+          activeStudents: line.activeStudents,
+          ratePerStudent: decimalString(line.ratePerStudent),
+          subtotal: decimalString(line.subtotal),
         })),
       });
     }
-  });
 
-  revalidatePath("/paiements-enseignants");
-  revalidatePath("/dashboard");
+    return period.id;
+  });
 }
 
-export async function updatePayrollLine(formData: FormData) {
+export async function generateTeacherPayroll(formData: FormData) {
   await requireAdminSession();
   const prisma = getPrisma();
-  const lineId = String(formData.get("lineId") ?? "");
-  const payrollPeriodId = String(formData.get("payrollPeriodId") ?? "");
-  const activeStudents = Number(formData.get("activeStudents") ?? 0);
-  const ratePerStudent = Number(formData.get("ratePerStudent") ?? 0);
+  const year = Number(formData.get("year") ?? new Date().getFullYear());
+  const month = Number(formData.get("month") ?? new Date().getMonth() + 1);
+  const teacherId = String(formData.get("teacherId") ?? "");
+  const forceRecalculate = formData.get("forceRecalculate") === "on";
 
-  if (!lineId || !payrollPeriodId || activeStudents < 0 || ratePerStudent < 0) {
-    throw new Error("Correction ligne invalide.");
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.teacherPayrollLine.update({
-      where: { id: lineId },
-      data: {
-        activeStudents,
-        ratePerStudent: String(ratePerStudent),
-        subtotal: String(activeStudents * ratePerStudent),
-      },
-    });
-
-    const period = await tx.teacherPayrollPeriod.findUnique({
-      where: { id: payrollPeriodId },
-      include: { lines: true },
-    });
-
-    if (!period) {
-      throw new Error("Periode introuvable.");
-    }
-
-    const grossDue = period.lines.reduce((sum, line) => sum + Number(line.subtotal), 0);
-    const amountPaid = Number(period.amountPaid);
-
-    await tx.teacherPayrollPeriod.update({
-      where: { id: payrollPeriodId },
-      data: {
-        grossDue: String(grossDue),
-        status: payrollStatus(grossDue, amountPaid),
-        lockedAt: amountPaid >= grossDue && grossDue > 0 ? (period.lockedAt ?? new Date()) : null,
-      },
-    });
+  const teachers = await prisma.teacher.findMany({
+    where: {
+      isActive: true,
+      ...(teacherId ? { id: teacherId } : {}),
+    },
+    select: { id: true },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
+
+  for (const teacher of teachers) {
+    await syncTeacherPayrollPeriod({
+      teacherId: teacher.id,
+      year,
+      month,
+      forceRecalculate,
+    });
+  }
 
   revalidatePath("/paiements-enseignants");
   revalidatePath("/dashboard");
@@ -170,37 +187,46 @@ export async function recordTeacherPayment(formData: FormData) {
   const paidAt = paidAtValue ? new Date(paidAtValue) : new Date();
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
-  if (amount <= 0) {
-    throw new Error("Montant invalide.");
+  if (!payrollPeriodId || !teacherId || amount <= 0) {
+    throw new Error("Paiement invalide.");
   }
 
   await prisma.$transaction(async (tx) => {
+    const period = await tx.teacherPayrollPeriod.findFirst({
+      where: { id: payrollPeriodId, teacherId },
+    });
+
+    if (!period) {
+      throw new Error("Periode de paie introuvable.");
+    }
+
+    const grossDue = Number(period.grossDue);
+    const currentPaid = Number(period.amountPaid);
+    const remaining = Math.max(0, grossDue - currentPaid);
+
+    if (amount > remaining && remaining > 0) {
+      throw new Error("Le montant depasse le reste a payer.");
+    }
+
     await tx.teacherPayment.create({
       data: {
         teacherId,
         payrollPeriodId,
-        amount: String(amount),
+        amount: decimalString(amount),
         method,
         paidAt,
         notes,
       },
     });
 
-    const period = await tx.teacherPayrollPeriod.update({
-      where: { id: payrollPeriodId },
-      data: {
-        amountPaid: { increment: amount },
-      },
-    });
+    const nextAmountPaid = currentPaid + amount;
 
     await tx.teacherPayrollPeriod.update({
       where: { id: payrollPeriodId },
       data: {
-        status: payrollStatus(Number(period.grossDue), Number(period.amountPaid)),
-        lockedAt:
-          Number(period.amountPaid) >= Number(period.grossDue)
-            ? new Date()
-            : null,
+        amountPaid: decimalString(nextAmountPaid),
+        status: payrollStatus(grossDue, nextAmountPaid),
+        lockedAt: nextAmountPaid >= grossDue && grossDue > 0 ? new Date() : null,
       },
     });
   });

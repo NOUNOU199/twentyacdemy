@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Check, ClipboardCheck, Search, X } from "lucide-react";
+import { Check, ChevronDown, ClipboardCheck, Search, X } from "lucide-react";
 import {
   AttendanceStatus,
   SubscriptionStatus,
@@ -43,9 +43,10 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
       teacher: true,
       _count: {
         select: {
-          subscriptions: {
-            where: {
-              status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
+              subscriptions: {
+                where: {
+                  student: { isActive: true },
+                  status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
               startDate: { lte: nextSessionDate },
               expirationDate: { gte: sessionDate },
             },
@@ -63,6 +64,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
     ? await prisma.subscription.findMany({
         where: {
           classId: selectedClassId,
+          student: { isActive: true },
           startDate: { lte: nextSessionDate },
           expirationDate: { gte: sessionDate },
           OR: [
@@ -183,10 +185,11 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
     (subscription) => subscription.attendances[0]?.status === AttendanceStatus.ABSENT,
   ).length;
   const pendingCount = subscriptions.length - presentCount - absentCount;
+  const isCorrection = subscriptions.some((subscription) => subscription.attendances.length > 0);
 
   return (
     <main>
-      <header className="border-b border-[var(--line)] bg-white px-7 py-5 max-sm:px-4">
+      <header className="border-b border-[var(--line)] bg-white px-5 py-4 max-sm:px-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-blue)]">
           Presence par classe
         </p>
@@ -196,7 +199,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
         </p>
       </header>
 
-      <section className="space-y-5 px-7 py-6 max-sm:px-4">
+      <section className="space-y-5 px-5 py-4 max-sm:px-4">
         <form className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
           <div className="grid grid-cols-[1fr_220px_auto] items-end gap-3 max-lg:grid-cols-1">
             <label className="text-sm font-medium">
@@ -265,8 +268,20 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
               <h2 className="font-semibold">
                 Liste des eleves - {formatDayMonth(sessionDate)}
               </h2>
-              <p className="text-sm text-[var(--muted)]">
-                Une seule fiche presence est gardee par etudiant pour cette date.
+              <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
+                <span className="rounded-full bg-slate-50 px-3 py-1 text-[var(--muted)]">
+                  Mode: {isCorrection ? "Correction d'une seance deja validee" : "Nouvelle validation"}
+                </span>
+                <span className="rounded-full bg-blue-50 px-3 py-1 text-[var(--brand-blue)]">
+                  Seuls les presents consomment une seance
+                </span>
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
+                  Correction = recalcul automatique
+                </span>
+              </div>
+              <p className="mt-2 max-w-3xl text-xs leading-5 text-[var(--muted)]">
+                Regle fiable: un etudiant ne peut avoir qu&apos;une presence par abonnement et par date.
+                Present retire 1 seance; absent garde le solde. En correction, le solde est recalcule depuis toutes les dates marquees Present.
               </p>
             </div>
             <button
@@ -274,7 +289,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
               className="flex h-11 items-center justify-center gap-2 rounded-md bg-[var(--brand-gold)] px-4 text-sm font-semibold text-[var(--brand-navy)] disabled:bg-slate-200"
             >
               <ClipboardCheck className="size-4" />
-              Valider la presence
+              {isCorrection ? "Corriger la presence" : "Valider la presence"}
             </button>
           </div>
 
@@ -361,26 +376,30 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 p-5 max-xl:grid-cols-1">
+          <div className="space-y-3 p-5">
             {attendanceHistory.map((history) => (
-              <article key={history.key} className="rounded-lg border border-[var(--line)] p-4">
-                <div className="flex items-start justify-between gap-3 max-md:flex-col">
-                  <div>
-                    <p className="font-semibold">{history.className}</p>
+              <details key={history.key} className="group rounded-lg border border-[var(--line)] bg-white">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{history.className}</p>
                     <p className="text-sm text-[var(--muted)]">
-                      Seance du {formatDayMonth(history.date)}
+                      {formatDayMonth(history.date)} - {history.presentStudents.length} presents - {history.absentStudents.length} absents
                     </p>
                   </div>
-                  <Link
-                    href={`/presences?classId=${history.classId}&date=${history.dateValue}`}
-                    prefetch={false}
-                    className="rounded-md border border-[var(--line)] px-3 py-2 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    Revoir / corriger
-                  </Link>
-                </div>
+                  <ChevronDown className="size-4 shrink-0 text-[var(--muted)] transition group-open:rotate-180" />
+                </summary>
 
-                <div className="mt-4 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                <div className="border-t border-[var(--line)] p-4">
+                  <div className="mb-3 flex justify-end">
+                    <Link
+                      href={`/presences?classId=${history.classId}&date=${history.dateValue}`}
+                      prefetch={false}
+                      className="rounded-md border border-[var(--line)] px-3 py-2 text-xs font-semibold hover:bg-slate-50"
+                    >
+                      Corriger cette seance
+                    </Link>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
                   <div className={`rounded-md border p-3 ${attendanceStyle(AttendanceStatus.PRESENT)}`}>
                     <p className="flex items-center gap-2 text-sm font-semibold">
                       <Check className="size-4" />
@@ -414,12 +433,13 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
                       ) : null}
                     </div>
                   </div>
+                  </div>
                 </div>
-              </article>
+              </details>
             ))}
 
             {attendanceHistory.length === 0 ? (
-              <div className="col-span-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-[var(--muted)] max-xl:col-span-1">
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-[var(--muted)]">
                 Aucun historique pour le moment. Il apparaitra apres la premiere validation.
               </div>
             ) : null}

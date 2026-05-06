@@ -14,7 +14,15 @@ export async function submitOnlineRegistration(formData: FormData) {
   }
 
   if (!schoolLevel) {
-    throw new Error("Veuillez choisir ou saisir un niveau scolaire.");
+    throw new Error("Veuillez choisir un niveau scolaire.");
+  }
+
+  const level = await prisma.level.findFirst({
+    where: { name: { equals: schoolLevel, mode: "insensitive" }, isActive: true },
+  });
+
+  if (!level) {
+    throw new Error("Niveau scolaire invalide.");
   }
 
   await prisma.onlineRegistration.create({

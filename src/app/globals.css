@@ -1,16 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4f7fb;
+  --background: #eef4fb;
   --foreground: #0d1f3c;
   --brand-navy: #0d1f3c;
   --brand-blue: #4a9fd4;
   --brand-gold: #f2a623;
   --brand-green: #0f7a5f;
   --brand-red: #c93f3f;
-  --surface: #ffffff;
-  --muted: #64748b;
-  --line: #d9e2ef;
+  --surface: #fbfdff;
+  --surface-strong: #ffffff;
+  --surface-soft: #f5f8fc;
+  --muted: #647083;
+  --line: #d4dfed;
+  --shadow-card: 0 10px 30px rgba(13, 31, 60, 0.08);
+  --shadow-soft: 0 4px 16px rgba(13, 31, 60, 0.06);
 }
 
 @theme inline {
@@ -21,7 +25,9 @@
 }
 
 body {
-  background: var(--background);
+  background:
+    linear-gradient(180deg, rgba(74, 159, 212, 0.1) 0%, rgba(238, 244, 251, 0) 18rem),
+    var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
   text-rendering: optimizeLegibility;
@@ -61,4 +67,22 @@ a:focus-visible {
 
 ::selection {
   background: color-mix(in srgb, var(--brand-blue) 22%, white);
+}
+
+.bg-white {
+  background-color: var(--surface);
+}
+
+.shadow-sm {
+  box-shadow: var(--shadow-soft);
+}
+
+input,
+select,
+textarea {
+  background-color: var(--surface-strong);
+}
+
+table tbody tr:hover {
+  background-color: color-mix(in srgb, var(--brand-blue) 4%, white);
 }

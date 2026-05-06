@@ -1,6 +1,5 @@
 import { PaymentMethod } from "@/generated/prisma/client";
 import { createStudentWithSubscription } from "@/app/(admin)/etudiants/actions";
-import { LevelPicker } from "@/components/level-picker";
 import { fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
 
@@ -8,15 +7,26 @@ export const dynamic = "force-dynamic";
 
 export default async function NewStudentPage() {
   const prisma = getPrisma();
-  const classes = await prisma.class.findMany({
-    where: { isActive: true },
-    include: {
-      module: true,
-      level: true,
-      teacher: true,
-    },
-    orderBy: [{ module: { name: "asc" } }, { level: { order: "asc" } }],
-  });
+  const [classes, levels] = await Promise.all([
+    prisma.class.findMany({
+      where: {
+        isActive: true,
+        module: { isActive: true },
+        level: { isActive: true },
+        teacher: { isActive: true },
+      },
+      include: {
+        module: true,
+        level: true,
+        teacher: true,
+      },
+      orderBy: [{ module: { name: "asc" } }, { level: { order: "asc" } }],
+    }),
+    prisma.level.findMany({
+      where: { isActive: true },
+      orderBy: [{ order: "asc" }, { name: "asc" }],
+    }),
+  ]);
 
   return (
     <main>
@@ -47,9 +57,21 @@ export default async function NewStudentPage() {
                 Date de naissance
                 <input type="date" name="birthDate" required className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3" />
               </label>
-              <div className="md:col-span-2">
-                <LevelPicker name="schoolLevel" />
-              </div>
+              <label className="text-sm font-medium md:col-span-2">
+                Niveau scolaire
+                <select
+                  name="schoolLevel"
+                  required
+                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3"
+                >
+                  <option value="">Choisir un niveau existant</option>
+                  {levels.map((level) => (
+                    <option key={level.id} value={level.name}>
+                      {level.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
 

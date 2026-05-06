@@ -1,8 +1,9 @@
-import { PaymentMethod, SubscriptionStatus } from "@/generated/prisma/client";
+import Link from "next/link";
+import { Calculator, CreditCard, History, RefreshCcw } from "lucide-react";
+import { PaymentMethod, PayrollStatus, SubscriptionStatus } from "@/generated/prisma/client";
 import {
   generateTeacherPayroll,
   recordTeacherPayment,
-  updatePayrollLine,
 } from "@/app/(admin)/paiements-enseignants/actions";
 import { formatDa, formatDate, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
@@ -10,13 +11,39 @@ import { getPrisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 type PayrollPageProps = {
-  searchParams?: Promise<{ month?: string; year?: string }>;
+  searchParams?: Promise<{ teacherId?: string; month?: string; year?: string }>;
 };
 
-function statusStyle(status: string) {
-  if (status === "PAID") return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status === "PARTIAL") return "border-amber-200 bg-amber-50 text-amber-700";
+function getMonthRange(year: number, month: number) {
+  return {
+    monthStart: new Date(year, month - 1, 1),
+    monthEnd: new Date(year, month, 0, 23, 59, 59),
+  };
+}
+
+function monthLabel(year: number, month: number) {
+  return new Intl.DateTimeFormat("fr-DZ", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, month - 1, 1));
+}
+
+function payrollLabel(status: PayrollStatus) {
+  if (status === PayrollStatus.PAID) return "Paye";
+  if (status === PayrollStatus.PARTIAL) return "Partiel";
+  return "A calculer";
+}
+
+function payrollTone(status: PayrollStatus) {
+  if (status === PayrollStatus.PAID) return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status === PayrollStatus.PARTIAL) return "border-amber-200 bg-amber-50 text-amber-700";
   return "border-slate-200 bg-slate-50 text-slate-700";
+}
+
+function paymentMethodLabel(method: PaymentMethod) {
+  if (method === PaymentMethod.TRANSFER) return "Virement";
+  if (method === PaymentMethod.CHECK) return "Cheque";
+  return "Especes";
 }
 
 export default async function TeacherPaymentsPage({ searchParams }: PayrollPageProps) {
@@ -24,288 +51,443 @@ export default async function TeacherPaymentsPage({ searchParams }: PayrollPageP
   const now = new Date();
   const year = Number(params.year ?? now.getFullYear());
   const month = Number(params.month ?? now.getMonth() + 1);
-  const monthStart = new Date(year, month - 1, 1);
-  const monthEnd = new Date(year, month, 0, 23, 59, 59);
-  const todayInputValue = new Date().toISOString().slice(0, 10);
+  const todayInputValue = now.toISOString().slice(0, 10);
   const prisma = getPrisma();
+  const { monthStart, monthEnd } = getMonthRange(year, month);
 
-  const periods = await prisma.teacherPayrollPeriod.findMany({
-    where: { year, month },
+  const teachers = await prisma.teacher.findMany({
+    where: { isActive: true },
     include: {
-      teacher: true,
-      lines: {
-        include: {
-          class: {
+      _count: {
+        select: {
+          classes: {
+            where: {
+              isActive: true,
+              module: { isActive: true },
+              level: { isActive: true },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+  });
+
+  const selectedTeacherId = params.teacherId ?? teachers[0]?.id ?? "";
+
+  const [selectedTeacher, selectedPeriod, previewClasses, periodHistory, paymentHistory] =
+    selectedTeacherId
+      ? await Promise.all([
+          prisma.teacher.findUnique({
+            where: { id: selectedTeacherId },
+          }),
+          prisma.teacherPayrollPeriod.findUnique({
+            where: {
+              teacherId_year_month: {
+                teacherId: selectedTeacherId,
+                year,
+                month,
+              },
+            },
+            include: {
+              lines: {
+                include: {
+                  class: {
+                    include: {
+                      module: true,
+                      level: true,
+                      subscriptions: {
+                        where: {
+                          student: { isActive: true },
+                          status: { not: SubscriptionStatus.CANCELLED },
+                          startDate: { lte: monthEnd },
+                          expirationDate: { gte: monthStart },
+                        },
+                        include: {
+                          student: { select: { firstName: true, lastName: true } },
+                        },
+                        orderBy: { createdAt: "asc" },
+                      },
+                    },
+                  },
+                },
+                orderBy: { class: { level: { order: "asc" } } },
+              },
+              payments: { orderBy: { paidAt: "desc" } },
+            },
+          }),
+          prisma.class.findMany({
+            where: {
+              teacherId: selectedTeacherId,
+              isActive: true,
+              module: { isActive: true },
+              level: { isActive: true },
+            },
             include: {
               module: true,
               level: true,
               subscriptions: {
                 where: {
+                  student: { isActive: true },
+                  status: { not: SubscriptionStatus.CANCELLED },
                   startDate: { lte: monthEnd },
                   expirationDate: { gte: monthStart },
-                  status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRES_SOON] },
                 },
                 include: {
-                  student: {
-                    select: {
-                      firstName: true,
-                      lastName: true,
-                    },
-                  },
+                  student: { select: { firstName: true, lastName: true } },
                 },
                 orderBy: { createdAt: "asc" },
               },
             },
-          },
-        },
-      },
-      payments: { orderBy: { paidAt: "desc" } },
-    },
-    orderBy: [{ teacher: { lastName: "asc" } }, { teacher: { firstName: "asc" } }],
-  });
+            orderBy: [{ level: { order: "asc" } }, { module: { name: "asc" } }],
+          }),
+          prisma.teacherPayrollPeriod.findMany({
+            where: { teacherId: selectedTeacherId },
+            orderBy: [{ year: "desc" }, { month: "desc" }],
+            include: { _count: { select: { lines: true, payments: true } } },
+          }),
+          prisma.teacherPayment.findMany({
+            where: { teacherId: selectedTeacherId },
+            orderBy: { paidAt: "desc" },
+            take: 10,
+            include: { payrollPeriod: true },
+          }),
+        ])
+      : [null, null, [], [], []];
 
-  const totalDue = periods.reduce((sum, period) => sum + Number(period.grossDue), 0);
-  const totalPaid = periods.reduce((sum, period) => sum + Number(period.amountPaid), 0);
-  const totalRemaining = totalDue - totalPaid;
+  const previewLines = previewClasses
+    .map((classItem) => {
+      const countedSubscriptions = classItem.subscriptions.filter(
+        (subscription) => subscription.startDate <= monthStart,
+      );
+      const deferredSubscriptions = classItem.subscriptions.filter(
+        (subscription) => subscription.startDate > monthStart,
+      );
+      const studentsCount = countedSubscriptions.length;
+      const ratePerStudent = Number(classItem.teacherRatePerStudent);
+
+      return {
+        classId: classItem.id,
+        title: `${classItem.module.name} - ${classItem.level.name}`,
+        studentsCount,
+        ratePerStudent,
+        subtotal: studentsCount * ratePerStudent,
+        students: countedSubscriptions.map((subscription) => fullName(subscription.student)),
+        deferredStudents: deferredSubscriptions.map((subscription) => fullName(subscription.student)),
+      };
+    })
+    .filter((line) => line.studentsCount > 0 || line.deferredStudents.length > 0);
+
+  const persistedLines = selectedPeriod?.lines.map((line) => ({
+    id: line.id,
+    payrollPeriodId: selectedPeriod.id,
+    title: `${line.class.module.name} - ${line.class.level.name}`,
+    studentsCount: line.activeStudents,
+    ratePerStudent: Number(line.ratePerStudent),
+    subtotal: Number(line.subtotal),
+    students: line.class.subscriptions
+      .filter((subscription) => subscription.startDate <= monthStart)
+      .map((subscription) => fullName(subscription.student)),
+    deferredStudents: line.class.subscriptions
+      .filter((subscription) => subscription.startDate > monthStart)
+      .map((subscription) => fullName(subscription.student)),
+  }));
+
+  const calculationLines = persistedLines ?? previewLines;
+  const grossDue = Number(selectedPeriod?.grossDue ?? previewLines.reduce((sum, line) => sum + line.subtotal, 0));
+  const amountPaid = Number(selectedPeriod?.amountPaid ?? 0);
+  const remaining = Math.max(0, grossDue - amountPaid);
+  const status =
+    selectedPeriod?.status ??
+    (grossDue > 0 && amountPaid >= grossDue
+      ? PayrollStatus.PAID
+      : amountPaid > 0
+        ? PayrollStatus.PARTIAL
+        : PayrollStatus.DRAFT);
 
   return (
     <main>
-      <header className="border-b border-[var(--line)] bg-white px-7 py-5 max-sm:px-4">
+      <header className="border-b border-[var(--line)] bg-white px-5 py-4 max-sm:px-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-blue)]">
-          Paiements enseignants
+          Paiements
         </p>
-        <h1 className="text-xl font-semibold">Calcul mensuel</h1>
-        <p className="mt-1 text-sm text-[var(--muted)]">
-          Detail par classe, correction manuelle des lignes et suivi des paiements pour eviter les erreurs.
-        </p>
+        <h1 className="text-xl font-semibold">Paiement enseignant</h1>
       </header>
 
-      <section className="space-y-5 px-7 py-6 max-sm:px-4">
-        <div className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-          <form className="flex flex-wrap items-end gap-3" action={generateTeacherPayroll}>
-            <label className="text-sm font-medium">
-              Mois
-              <input type="number" name="month" defaultValue={month} min="1" max="12" className="mt-1 h-11 w-28 rounded-md border border-[var(--line)] px-3" />
-            </label>
-            <label className="text-sm font-medium">
-              Annee
-              <input type="number" name="year" defaultValue={year} className="mt-1 h-11 w-32 rounded-md border border-[var(--line)] px-3" />
-            </label>
-            <button className="h-11 rounded-md bg-[var(--brand-gold)] px-4 font-semibold text-[var(--brand-navy)]">
-              Generer / recalculer
-            </button>
-            <label className="flex h-11 items-center gap-2 rounded-md border border-[var(--line)] px-3 text-sm font-medium">
-              <input type="checkbox" name="forceRecalculate" className="size-4" />
-              Forcer periodes verrouillees
-            </label>
-            <a
-              href={`/paiements-enseignants?month=${month}&year=${year}`}
-              className="h-11 rounded-md border border-[var(--line)] px-4 py-3 text-sm font-semibold"
+      <section className="space-y-4 px-5 py-4 max-sm:px-4">
+        <form className="grid grid-cols-[1fr_120px_140px_auto] gap-3 rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm max-lg:grid-cols-1">
+          <label className="text-sm font-medium">
+            Enseignant
+            <select
+              name="teacherId"
+              defaultValue={selectedTeacherId}
+              className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3"
             >
-              Recharger ce mois
-            </a>
-          </form>
-        </div>
+              {teachers.map((teacher) => (
+                <option key={teacher.id} value={teacher.id}>
+                  {fullName(teacher)} - {teacher._count.classes} classes
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-medium">
+            Mois
+            <input
+              type="number"
+              name="month"
+              min="1"
+              max="12"
+              defaultValue={month}
+              className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
+            />
+          </label>
+          <label className="text-sm font-medium">
+            Annee
+            <input
+              type="number"
+              name="year"
+              defaultValue={year}
+              className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
+            />
+          </label>
+          <button className="mt-auto h-11 rounded-md bg-[var(--brand-navy)] px-5 text-sm font-semibold text-white">
+            Afficher
+          </button>
+        </form>
 
-        <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
-          <div className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-            <p className="text-sm text-[var(--muted)]">Total du</p>
-            <p className="mt-2 font-mono text-2xl font-semibold">{formatDa(totalDue)}</p>
-          </div>
-          <div className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-            <p className="text-sm text-[var(--muted)]">Deja paye</p>
-            <p className="mt-2 font-mono text-2xl font-semibold">{formatDa(totalPaid)}</p>
-          </div>
-          <div className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-            <p className="text-sm text-[var(--muted)]">Reste</p>
-            <p className="mt-2 font-mono text-2xl font-semibold">{formatDa(totalRemaining)}</p>
-          </div>
-          <div className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm md:col-span-3">
-            <p className="text-sm text-[var(--muted)]">Controle rapide</p>
-            <p className="mt-2 text-sm">
-              {periods.length} enseignants calcules, {periods.filter((period) => period.lockedAt).length} periodes verrouillees,
-              {" "}
-              {periods.reduce((sum, period) => sum + period.lines.length, 0)} lignes de classe.
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {periods.map((period) => {
-            const remaining = Number(period.grossDue) - Number(period.amountPaid);
-
-            return (
-              <article key={period.id} className="rounded-lg border border-[var(--line)] bg-white shadow-sm">
-                <div className="flex items-start justify-between gap-4 border-b border-[var(--line)] px-5 py-4 max-md:flex-col">
-                  <div>
-                    <h2 className="text-lg font-semibold">Pr. {fullName(period.teacher)}</h2>
-                    <p className="text-sm text-[var(--muted)]">
-                      {period.lines.length} classes - {period.month}/{period.year}
-                    </p>
-                    {period.lockedAt ? (
-                      <p className="mt-1 text-xs font-semibold text-emerald-700">
-                        Verrouille le {formatDate(period.lockedAt)}. Recalcul auto ignore sauf si force.
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="text-right max-md:text-left">
-                    <p className="font-mono text-lg font-semibold">{formatDa(period.grossDue)}</p>
-                    <span className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${statusStyle(period.status)}`}>
-                      {period.status}
-                    </span>
-                    <p className="mt-2 text-sm text-[var(--muted)]">
-                      Paye {formatDa(period.amountPaid)} / reste {formatDa(Math.max(0, remaining))}
-                    </p>
-                  </div>
+        <section className="grid grid-cols-[1fr_320px] gap-4 max-xl:grid-cols-1">
+          <div className="space-y-4">
+            <div className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm text-[var(--muted)]">{monthLabel(year, month)}</p>
+                  <h2 className="mt-1 text-2xl font-semibold">
+                    {selectedTeacher ? `Pr. ${fullName(selectedTeacher)}` : "Aucun enseignant"}
+                  </h2>
                 </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1100px] text-sm">
-                    <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-[var(--muted)]">
-                      <tr>
-                        <th className="px-5 py-3">Classe</th>
-                        <th className="px-5 py-3">Eleves retenus</th>
-                        <th className="px-5 py-3">Eleves actuels</th>
-                        <th className="px-5 py-3">Tarif</th>
-                        <th className="px-5 py-3">Sous-total</th>
-                        <th className="px-5 py-3">Correction</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {period.lines.map((line) => {
-                        const liveStudents = line.class.subscriptions.map((subscription) =>
-                          fullName(subscription.student),
-                        );
-
-                        return (
-                        <tr key={line.id} className="border-t border-[var(--line)] align-top">
-                          <td className="px-5 py-3">
-                            {line.class.module.name} - {line.class.level.name}
-                          </td>
-                          <td className="px-5 py-3 font-mono">{line.activeStudents}</td>
-                          <td className="px-5 py-3">
-                            <p className="font-mono">{line.class.subscriptions.length}</p>
-                            <p className="mt-1 max-w-[260px] text-xs text-[var(--muted)]">
-                              {liveStudents.length > 0
-                                ? liveStudents.slice(0, 6).join(", ")
-                                : "Aucun eleve actif detecte"}
-                              {liveStudents.length > 6 ? ` +${liveStudents.length - 6}` : ""}
-                            </p>
-                          </td>
-                          <td className="px-5 py-3 font-mono">{formatDa(line.ratePerStudent)}</td>
-                          <td className="px-5 py-3 font-mono">{formatDa(line.subtotal)}</td>
-                          <td className="px-5 py-3">
-                            <form action={updatePayrollLine} className="flex flex-wrap items-end gap-2">
-                              <input type="hidden" name="lineId" value={line.id} />
-                              <input type="hidden" name="payrollPeriodId" value={period.id} />
-                              <label className="text-xs font-medium">
-                                Eleves
-                                <input
-                                  type="number"
-                                  name="activeStudents"
-                                  min="0"
-                                  defaultValue={line.activeStudents}
-                                  className="mt-1 h-9 w-20 rounded-md border border-[var(--line)] px-2"
-                                />
-                              </label>
-                              <label className="text-xs font-medium">
-                                Tarif
-                                <input
-                                  type="number"
-                                  name="ratePerStudent"
-                                  min="0"
-                                  defaultValue={Number(line.ratePerStudent)}
-                                  className="mt-1 h-9 w-24 rounded-md border border-[var(--line)] px-2"
-                                />
-                              </label>
-                              <button className="h-9 rounded-md border border-[var(--line)] px-3 text-xs font-semibold">
-                                Corriger
-                              </button>
-                            </form>
-                          </td>
-                        </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${payrollTone(status)}`}>
+                  {payrollLabel(status)}
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-3 gap-3 max-md:grid-cols-1">
+                <div className="rounded-md bg-slate-50 p-3">
+                  <p className="text-sm text-[var(--muted)]">Montant trouve</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold">{formatDa(grossDue)}</p>
                 </div>
-
-                <form action={recordTeacherPayment} className="flex flex-wrap items-end gap-3 border-t border-[var(--line)] px-5 py-4">
-                  <input type="hidden" name="payrollPeriodId" value={period.id} />
-                  <input type="hidden" name="teacherId" value={period.teacherId} />
-                  <label className="text-sm font-medium">
-                    Montant paye
-                    <input
-                      type="number"
-                      name="amount"
-                      min="1"
-                      max={remaining > 0 ? remaining : undefined}
-                      defaultValue={remaining > 0 ? remaining : 0}
-                      className="mt-1 h-11 w-40 rounded-md border border-[var(--line)] px-3"
-                    />
-                  </label>
-                  <label className="text-sm font-medium">
-                    Date paiement
-                    <input
-                      type="date"
-                      name="paidAt"
-                      defaultValue={todayInputValue}
-                      className="mt-1 h-11 w-40 rounded-md border border-[var(--line)] px-3"
-                    />
-                  </label>
-                  <label className="text-sm font-medium">
-                    Methode
-                    <select name="method" defaultValue={PaymentMethod.CASH} className="mt-1 h-11 w-40 rounded-md border border-[var(--line)] bg-white px-3">
-                      <option value={PaymentMethod.CASH}>Especes</option>
-                      <option value={PaymentMethod.TRANSFER}>Virement</option>
-                      <option value={PaymentMethod.CHECK}>Cheque</option>
-                    </select>
-                  </label>
-                  <label className="text-sm font-medium">
-                    Note
-                    <input
-                      name="notes"
-                      placeholder="Reference, observation..."
-                      className="mt-1 h-11 w-56 rounded-md border border-[var(--line)] px-3"
-                    />
-                  </label>
-                  <button
-                    disabled={remaining <= 0}
-                    className="h-11 rounded-md bg-[var(--brand-green)] px-4 font-semibold text-white disabled:bg-slate-300"
-                  >
-                    Enregistrer paiement
-                  </button>
-                  <p className="text-sm text-[var(--muted)]">
-                    Reste: <span className="font-mono font-semibold">{formatDa(Math.max(0, remaining))}</span>
-                  </p>
-                </form>
-                {period.payments.length > 0 ? (
-                  <div className="border-t border-[var(--line)] px-5 py-4">
-                    <h3 className="text-sm font-semibold">Historique paiements</h3>
-                    <div className="mt-3 grid grid-cols-3 gap-2 max-lg:grid-cols-1">
-                      {period.payments.map((payment) => (
-                        <div key={payment.id} className="rounded-md bg-slate-50 p-3 text-sm">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono">{formatDate(payment.paidAt)}</span>
-                            <span className="font-mono font-semibold">{formatDa(payment.amount)}</span>
-                          </div>
-                          <p className="mt-1 text-xs text-[var(--muted)]">
-                            {payment.method} {payment.notes ? `- ${payment.notes}` : ""}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </article>
-            );
-          })}
-          {periods.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[var(--line)] bg-white p-8 text-center text-sm text-[var(--muted)]">
-              Aucun calcul pour ce mois. Cliquez sur &quot;Generer / recalculer&quot;.
+                <div className="rounded-md bg-slate-50 p-3">
+                  <p className="text-sm text-[var(--muted)]">Deja paye</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold">{formatDa(amountPaid)}</p>
+                </div>
+                <div className="rounded-md bg-slate-50 p-3">
+                  <p className="text-sm text-[var(--muted)]">Reste</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold">{formatDa(remaining)}</p>
+                </div>
+              </div>
+              <p className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs leading-5 text-[var(--brand-blue)]">
+                Calcul officiel: total a payer = somme des classes. Pour chaque classe:
+                eleves comptabilises au debut du mois x tarif enseignant defini dans la classe.
+                Les inscriptions ajoutees pendant ce mois sont affichees a part et seront comptabilisees dans le mois suivant.
+              </p>
             </div>
-          ) : null}
-        </div>
+
+            <div className="rounded-lg border border-[var(--line)] bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Calculator className="size-5 text-[var(--brand-blue)]" />
+                  <h2 className="font-semibold">Calcul du montant a payer</h2>
+                </div>
+                <form action={generateTeacherPayroll}>
+                  <input type="hidden" name="teacherId" value={selectedTeacherId} />
+                  <input type="hidden" name="month" value={month} />
+                  <input type="hidden" name="year" value={year} />
+                  <button
+                    disabled={!selectedTeacherId}
+                    className="flex min-h-10 items-center gap-2 rounded-md bg-[var(--brand-gold)] px-3 text-sm font-semibold text-[var(--brand-navy)] disabled:bg-slate-300"
+                  >
+                    <RefreshCcw className="size-4" />
+                    Calculer / actualiser
+                  </button>
+                </form>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] border-collapse text-sm">
+                  <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-[var(--muted)]">
+                    <tr>
+                      <th className="px-4 py-3">Classe</th>
+                      <th className="px-4 py-3">Eleves comptabilises</th>
+                      <th className="px-4 py-3">Tarif / eleve</th>
+                      <th className="px-4 py-3">Sous-total</th>
+                      <th className="px-4 py-3">Report mois prochain</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calculationLines.map((line) => (
+                      <tr key={"id" in line ? line.id : line.classId} className="border-t border-[var(--line)] align-top">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold">{line.title}</p>
+                          <p className="mt-1 max-w-md text-xs leading-5 text-[var(--muted)]">
+                            {line.students.slice(0, 8).join(", ")}
+                            {line.students.length > 8 ? ` +${line.students.length - 8}` : ""}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 font-mono">{line.studentsCount}</td>
+                        <td className="px-4 py-3 font-mono">{formatDa(line.ratePerStudent)}</td>
+                        <td className="px-4 py-3 font-mono font-semibold">{formatDa(line.subtotal)}</td>
+                        <td className="px-4 py-3">
+                          {line.deferredStudents.length > 0 ? (
+                            <p className="max-w-sm text-xs leading-5 text-amber-700">
+                              {line.deferredStudents.length} eleve(s): {line.deferredStudents.slice(0, 5).join(", ")}
+                              {line.deferredStudents.length > 5 ? ` +${line.deferredStudents.length - 5}` : ""}
+                            </p>
+                          ) : (
+                            <span className="text-xs text-[var(--muted)]">Aucun report.</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {calculationLines.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-sm text-[var(--muted)]">
+                          Aucun eleve inscrit pour ce mois.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-[var(--line)] bg-slate-50">
+                      <td className="px-4 py-3 font-semibold" colSpan={3}>
+                        Somme des classes
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold">{formatDa(grossDue)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <aside className="space-y-4">
+            <div className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
+              <div className="flex items-center gap-2">
+                <CreditCard className="size-5 text-[var(--brand-green)]" />
+                <h2 className="font-semibold">Payer cet enseignant</h2>
+              </div>
+              <form action={recordTeacherPayment} className="mt-4 space-y-3">
+                <input type="hidden" name="payrollPeriodId" value={selectedPeriod?.id ?? ""} />
+                <input type="hidden" name="teacherId" value={selectedTeacherId} />
+                <label className="block text-sm font-medium">
+                  Montant
+                  <input
+                    type="number"
+                    name="amount"
+                    min="1"
+                    max={remaining > 0 ? remaining : undefined}
+                    defaultValue={remaining > 0 ? remaining : 0}
+                    disabled={!selectedPeriod || remaining <= 0}
+                    className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3 disabled:bg-slate-100"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Date
+                  <input
+                    type="date"
+                    name="paidAt"
+                    defaultValue={todayInputValue}
+                    disabled={!selectedPeriod}
+                    className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3 disabled:bg-slate-100"
+                  />
+                </label>
+                <label className="block text-sm font-medium">
+                  Methode
+                  <select
+                    name="method"
+                    defaultValue={PaymentMethod.CASH}
+                    disabled={!selectedPeriod}
+                    className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3 disabled:bg-slate-100"
+                  >
+                    <option value={PaymentMethod.CASH}>Especes</option>
+                    <option value={PaymentMethod.TRANSFER}>Virement</option>
+                    <option value={PaymentMethod.CHECK}>Cheque</option>
+                  </select>
+                </label>
+                <label className="block text-sm font-medium">
+                  Note
+                  <input
+                    name="notes"
+                    placeholder="Reference ou observation"
+                    disabled={!selectedPeriod}
+                    className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3 disabled:bg-slate-100"
+                  />
+                </label>
+                <button
+                  disabled={!selectedPeriod || remaining <= 0}
+                  className="min-h-11 w-full rounded-md bg-[var(--brand-green)] text-sm font-semibold text-white disabled:bg-slate-300"
+                >
+                  Enregistrer paiement
+                </button>
+              </form>
+            </div>
+
+            <div className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
+              <div className="flex items-center gap-2">
+                <History className="size-5 text-[var(--brand-blue)]" />
+                <h2 className="font-semibold">Historique</h2>
+              </div>
+              <div className="mt-3 space-y-2">
+                {periodHistory.map((period) => {
+                  const href = `/paiements-enseignants?teacherId=${selectedTeacherId}&month=${period.month}&year=${period.year}`;
+                  const active = period.month === month && period.year === year;
+
+                  return (
+                    <Link
+                      key={period.id}
+                      href={href}
+                      prefetch={false}
+                      className={`block rounded-md border px-3 py-2 text-sm ${
+                        active ? "border-[var(--brand-blue)] bg-blue-50" : "border-[var(--line)] hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-semibold">{monthLabel(period.year, period.month)}</span>
+                        <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${payrollTone(period.status)}`}>
+                          {payrollLabel(period.status)}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-[var(--muted)]">
+                        Du {formatDa(period.grossDue)} - paye {formatDa(period.amountPaid)}
+                      </p>
+                    </Link>
+                  );
+                })}
+                {periodHistory.length === 0 ? (
+                  <p className="text-sm text-[var(--muted)]">Aucun mois calcule.</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
+              <h2 className="font-semibold">Derniers paiements</h2>
+              <div className="mt-3 space-y-2">
+                {paymentHistory.map((payment) => (
+                  <div key={payment.id} className="rounded-md bg-slate-50 px-3 py-2 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono font-semibold">{formatDa(payment.amount)}</span>
+                      <span className="text-xs text-[var(--muted)]">{formatDate(payment.paidAt)}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      {monthLabel(payment.payrollPeriod.year, payment.payrollPeriod.month)} - {paymentMethodLabel(payment.method)}
+                    </p>
+                  </div>
+                ))}
+                {paymentHistory.length === 0 ? (
+                  <p className="text-sm text-[var(--muted)]">Aucun paiement enregistre.</p>
+                ) : null}
+              </div>
+            </div>
+          </aside>
+        </section>
       </section>
     </main>
   );

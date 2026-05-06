@@ -1,9 +1,13 @@
 import {
+  archiveLevel,
+  archiveModule,
   createClass,
   createLevel,
   createModule,
   createStandardLevels,
 } from "@/app/(admin)/classes/actions";
+import { Trash2 } from "lucide-react";
+import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { LevelPicker } from "@/components/level-picker";
 import { formatDa, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
@@ -14,22 +18,40 @@ export default async function ClassesPage() {
   const prisma = getPrisma();
   const [classes, modules, levels, teachers] = await Promise.all([
     prisma.class.findMany({
+      where: {
+        isActive: true,
+        module: { isActive: true },
+        level: { isActive: true },
+        teacher: { isActive: true },
+      },
       include: {
         module: true,
         level: true,
         teacher: true,
-        _count: { select: { subscriptions: true } },
+        _count: {
+          select: {
+            subscriptions: {
+              where: { student: { isActive: true } },
+            },
+          },
+        },
       },
       orderBy: [{ module: { name: "asc" } }, { level: { order: "asc" } }],
     }),
-    prisma.module.findMany({ orderBy: { name: "asc" } }),
-    prisma.level.findMany({ orderBy: [{ order: "asc" }, { name: "asc" }] }),
+    prisma.module.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.level.findMany({
+      where: { isActive: true },
+      orderBy: [{ order: "asc" }, { name: "asc" }],
+    }),
     prisma.teacher.findMany({ where: { isActive: true }, orderBy: [{ lastName: "asc" }, { firstName: "asc" }] }),
   ]);
 
   return (
     <main>
-      <header className="border-b border-[var(--line)] bg-white px-7 py-5 max-sm:px-4">
+      <header className="border-b border-[var(--line)] bg-white px-5 py-4 max-sm:px-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-blue)]">
           Classes
         </p>
@@ -39,7 +61,7 @@ export default async function ClassesPage() {
         </p>
       </header>
 
-      <div className="grid grid-cols-[1fr_380px] gap-5 px-7 py-6 max-xl:grid-cols-1 max-sm:px-4">
+      <div className="grid grid-cols-[1fr_380px] gap-5 px-5 py-4 max-xl:grid-cols-1 max-sm:px-4">
         <section className="rounded-lg border border-[var(--line)] bg-white shadow-sm">
           <div className="border-b border-[var(--line)] px-5 py-4">
             <h2 className="font-semibold">Classes existantes</h2>
@@ -112,47 +134,71 @@ export default async function ClassesPage() {
             </button>
           </form>
 
-          <form action={createModule} className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-            <h2 className="font-semibold">Ajouter module</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              Si le module existe deja, sa couleur est mise a jour au lieu de bloquer.
-            </p>
-            <input name="name" required placeholder="Nom module" className="mt-3 h-11 w-full rounded-md border border-[var(--line)] px-3" />
-            <input name="color" placeholder="#4A9FD4" className="mt-3 h-11 w-full rounded-md border border-[var(--line)] px-3" />
-            <button className="mt-3 h-10 w-full rounded-md border border-[var(--line)] font-semibold">Ajouter</button>
+          <section className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
+            <form action={createModule}>
+              <h2 className="font-semibold">Ajouter module</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Si le module existe deja, sa couleur est mise a jour au lieu de bloquer.
+              </p>
+              <input name="name" required placeholder="Nom module" className="mt-3 h-11 w-full rounded-md border border-[var(--line)] px-3" />
+              <input name="color" placeholder="#4A9FD4" className="mt-3 h-11 w-full rounded-md border border-[var(--line)] px-3" />
+              <button className="mt-3 h-10 w-full rounded-md border border-[var(--line)] font-semibold">Ajouter</button>
+            </form>
             <div className="mt-4 flex flex-wrap gap-2">
               {modules.map((module) => (
-                <span
+                <form
                   key={module.id}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold"
+                  action={archiveModule}
+                  className="flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1"
                   style={module.color ? { borderColor: module.color } : undefined}
                 >
-                  {module.name}
-                </span>
+                  <input type="hidden" name="moduleId" value={module.id} />
+                  <span className="text-xs font-semibold">{module.name}</span>
+                  <ConfirmSubmitButton
+                    title="Supprimer ce module ?"
+                    message={`Le module ${module.name} sera archive. Les classes et plannings lies seront desactives, sans supprimer l'historique.`}
+                    confirmLabel="Supprimer"
+                    className="grid size-6 place-items-center rounded-full text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </ConfirmSubmitButton>
+                </form>
               ))}
             </div>
-          </form>
+          </section>
 
-          <form action={createLevel} className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-            <h2 className="font-semibold">Ajouter niveau</h2>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              Selection rapide en carrousel, ou saisie libre pour un autre niveau.
-            </p>
-            <div className="mt-3">
-              <LevelPicker name="name" label="Choisir niveau" orderName="order" />
-            </div>
-            <button className="mt-3 h-10 w-full rounded-md border border-[var(--line)] font-semibold">Ajouter</button>
+          <section className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
+            <form action={createLevel}>
+              <h2 className="font-semibold">Ajouter niveau</h2>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Selection rapide en carrousel, ou saisie libre pour un autre niveau.
+              </p>
+              <div className="mt-3">
+                <LevelPicker name="name" label="Choisir niveau" orderName="order" />
+              </div>
+              <button className="mt-3 h-10 w-full rounded-md border border-[var(--line)] font-semibold">Ajouter</button>
+            </form>
             <div className="mt-4 flex flex-wrap gap-2">
               {levels.map((level) => (
-                <span
+                <form
                   key={level.id}
-                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold"
+                  action={archiveLevel}
+                  className="flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1"
                 >
-                  {level.name}
-                </span>
+                  <input type="hidden" name="levelId" value={level.id} />
+                  <span className="text-xs font-semibold">{level.name}</span>
+                  <ConfirmSubmitButton
+                    title="Supprimer ce niveau ?"
+                    message={`Le niveau ${level.name} sera archive. Les classes et plannings lies seront desactives, sans supprimer l'historique.`}
+                    confirmLabel="Supprimer"
+                    className="grid size-6 place-items-center rounded-full text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </ConfirmSubmitButton>
+                </form>
               ))}
             </div>
-          </form>
+          </section>
 
           <form action={createStandardLevels} className="rounded-lg border border-blue-100 bg-blue-50 p-5 shadow-sm">
             <h2 className="font-semibold text-[var(--brand-navy)]">
