@@ -1,17 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Check, FileText, RefreshCcw, Trash2, UserRoundPen, X } from "lucide-react";
-import { AttendanceStatus, PaymentMethod } from "@/generated/prisma/client";
+import { Check, FileText, Trash2, X } from "lucide-react";
+import { AttendanceStatus } from "@/generated/prisma/client";
 import {
   archiveStudent,
   cancelStudentSubscription,
-  renewSubscription,
-  updateStudent,
 } from "@/app/(admin)/etudiants/actions";
+import { StudentProfileDrawers } from "@/app/(admin)/etudiants/[id]/student-profile-drawers";
 import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { formatDa, formatDate, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
 import { statusClasses, statusLabel } from "@/lib/status";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ function attendanceBadge(status: AttendanceStatus) {
 export default async function StudentDetailsPage({ params }: StudentDetailsProps) {
   const { id } = await params;
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
 
   const [student, classes, levels] = await Promise.all([
     prisma.student.findUnique({
@@ -93,6 +94,13 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
   );
   const subscribableClasses = matchingClasses.filter((classItem) => !activeClassIds.has(classItem.id));
   const birthDateValue = student.birthDate.toISOString().slice(0, 10);
+  const todayValue = new Date().toISOString().slice(0, 10);
+  const classOptions = subscribableClasses.map((classItem) => ({
+    id: classItem.id,
+    label: `${classItem.module.name} - ${classItem.level.name} - Pr. ${fullName(classItem.teacher)}`,
+    defaultAmount: Number(classItem.monthlyStudentPrice),
+    defaultSessions: classItem.defaultSessionCount,
+  }));
 
   return (
     <main>
@@ -105,66 +113,29 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--brand-blue)]">
               Fiche etudiant
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold">{fullName(student)}</h1>
-              <details className="group relative">
-                <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md border border-[var(--line)] bg-white px-3 text-sm font-semibold shadow-sm hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
-                  <UserRoundPen className="size-4 text-[var(--brand-blue)]" />
-                  Modifier info etudiant
-                </summary>
-                <div className="absolute left-0 z-30 mt-2 w-[min(90vw,430px)] rounded-lg border border-[var(--line)] bg-white p-4 shadow-xl">
-                  <form action={updateStudent}>
-                    <input type="hidden" name="studentId" value={student.id} />
-                    <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                      <label className="text-sm font-medium">
-                        Prenom
-                        <input name="firstName" required defaultValue={student.firstName} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                      </label>
-                      <label className="text-sm font-medium">
-                        Nom
-                        <input name="lastName" required defaultValue={student.lastName} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                      </label>
-                    </div>
-                    <label className="mt-3 block text-sm font-medium">
-                      Date naissance
-                      <input type="date" name="birthDate" required defaultValue={birthDateValue} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                    </label>
-                    <label className="mt-3 block text-sm font-medium">
-                      Niveau
-                      <select name="schoolLevel" defaultValue={student.schoolLevel} required className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-white px-3">
-                        {levels.map((level) => (
-                          <option key={level.id} value={level.name}>
-                            {level.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="mt-3 block text-sm font-medium">
-                      Parent
-                      <input name="parentName" required defaultValue={student.parentName} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                    </label>
-                    <label className="mt-3 block text-sm font-medium">
-                      Telephone
-                      <input name="parentPhone" required defaultValue={student.parentPhone} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                    </label>
-                    <label className="mt-3 block text-sm font-medium">
-                      Email
-                      <input type="email" name="parentEmail" defaultValue={student.parentEmail ?? ""} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3" />
-                    </label>
-                    <label className="mt-3 block text-sm font-medium">
-                      Notes
-                      <textarea name="notes" rows={3} defaultValue={student.notes ?? ""} className="mt-1 w-full rounded-md border border-[var(--line)] p-3" />
-                    </label>
-                    <button disabled={!student.isActive} className="mt-3 h-10 w-full rounded-md bg-[var(--brand-blue)] font-semibold text-white disabled:bg-slate-300">
-                      Enregistrer
-                    </button>
-                  </form>
-                </div>
-              </details>
-            </div>
+            <h1 className="mt-2 text-2xl font-semibold">{fullName(student)}</h1>
             <p className="mt-1 text-sm text-[var(--muted)]">
               {student.schoolLevel} - parent: {student.parentName} - {student.parentPhone}
             </p>
+            <div className="mt-3">
+              <StudentProfileDrawers
+                student={{
+                  id: student.id,
+                  firstName: student.firstName,
+                  lastName: student.lastName,
+                  birthDate: birthDateValue,
+                  schoolLevel: student.schoolLevel,
+                  parentName: student.parentName,
+                  parentPhone: student.parentPhone,
+                  parentEmail: student.parentEmail ?? "",
+                  notes: student.notes ?? "",
+                  isActive: student.isActive,
+                }}
+                levels={levels.map((level) => ({ id: level.id, name: level.name }))}
+                classes={classOptions}
+                today={todayValue}
+              />
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {!student.isActive ? (
@@ -344,91 +315,6 @@ export default async function StudentDetailsPage({ params }: StudentDetailsProps
         </section>
 
         <aside className="space-y-4">
-          <form action={renewSubscription} className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <RefreshCcw className="size-5 text-[var(--brand-blue)]" />
-              <h2 className="font-semibold">Ajouter a une classe</h2>
-            </div>
-            <input type="hidden" name="studentId" value={student.id} />
-            <label className="text-sm font-medium">Classe</label>
-            <select
-              name="classId"
-              defaultValue={subscribableClasses[0]?.id ?? ""}
-              className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3 text-sm"
-            >
-              {subscribableClasses.map((classItem) => (
-                <option key={classItem.id} value={classItem.id}>
-                  {classItem.module.name} - {classItem.level.name} - Pr. {fullName(classItem.teacher)}
-                </option>
-              ))}
-              {subscribableClasses.length === 0 ? (
-                <option value="">Aucune nouvelle classe disponible pour ce niveau</option>
-              ) : null}
-            </select>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              <label className="text-sm font-medium">
-                Date debut
-                <input
-                  type="date"
-                  name="startDate"
-                  defaultValue={new Date().toISOString().slice(0, 10)}
-                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
-                />
-              </label>
-              <label className="text-sm font-medium">
-                Mois
-                <input
-                  type="number"
-                  name="durationMonths"
-                  defaultValue="1"
-                  min="1"
-                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
-                />
-              </label>
-              <label className="text-sm font-medium">
-                Seances
-                <input
-                  type="number"
-                  name="totalSessions"
-                  defaultValue="12"
-                  min="1"
-                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
-                />
-              </label>
-              <label className="text-sm font-medium">
-                Montant DA
-                <input
-                  type="number"
-                  name="amountPaid"
-                  defaultValue="2500"
-                  min="0"
-                  className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
-                />
-              </label>
-            </div>
-            <label className="mt-3 block text-sm font-medium">
-              Paiement
-              <select
-                name="method"
-                defaultValue={PaymentMethod.CASH}
-                className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3"
-              >
-                <option value={PaymentMethod.CASH}>Especes</option>
-                <option value={PaymentMethod.TRANSFER}>Virement</option>
-                <option value={PaymentMethod.CHECK}>Cheque</option>
-              </select>
-            </label>
-            <p className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs leading-5 text-[var(--brand-blue)]">
-              Le montant saisi cree le paiement et le recu de cette nouvelle inscription. Une classe deja active pour cet etudiant ne peut pas etre ajoutee deux fois.
-            </p>
-            <button
-              disabled={!student.isActive || subscribableClasses.length === 0}
-              className="mt-4 h-11 w-full rounded-md bg-[var(--brand-gold)] font-semibold text-[var(--brand-navy)] disabled:bg-slate-300"
-            >
-              Ajouter / renouveler
-            </button>
-          </form>
-
           <div className="rounded-lg border border-[var(--line)] bg-white p-4 shadow-sm">
             <h2 className="font-semibold">Paiements</h2>
             <div className="mt-3 space-y-3">

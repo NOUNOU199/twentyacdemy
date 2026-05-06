@@ -9,6 +9,10 @@ import { getPrisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
+type OnlineRegistrationsPageProps = {
+  searchParams?: Promise<{ showOld?: string }>;
+};
+
 function getRequestedModules(value: unknown) {
   if (!Array.isArray(value)) return ["Non precise"];
 
@@ -24,10 +28,13 @@ function getRequestedModules(value: unknown) {
   return modules.length > 0 ? modules : ["Non precise"];
 }
 
-export default async function OnlineRegistrationsPage() {
+export default async function OnlineRegistrationsPage({ searchParams }: OnlineRegistrationsPageProps) {
+  const params = (await searchParams) ?? {};
+  const showOld = params.showOld === "1";
   const prisma = getPrisma();
   const [registrations, classes] = await Promise.all([
     prisma.onlineRegistration.findMany({
+      where: showOld ? undefined : { status: "EN_ATTENTE" },
       orderBy: [{ status: "asc" }, { createdAt: "desc" }],
     }),
     prisma.class.findMany({
@@ -52,6 +59,15 @@ export default async function OnlineRegistrationsPage() {
         <p className="mt-1 text-sm text-[var(--muted)]">
           Valider une demande cree automatiquement l&apos;etudiant, son abonnement, son paiement et son recu.
         </p>
+        <div className="mt-3">
+          <Link
+            href={showOld ? "/inscriptions" : "/inscriptions?showOld=1"}
+            prefetch={false}
+            className="inline-flex min-h-10 items-center rounded-md border border-[var(--line)] bg-white px-3 text-sm font-semibold hover:bg-slate-50"
+          >
+            {showOld ? "Masquer les anciennes demandes" : "Afficher les anciennes demandes acceptees/refusees"}
+          </Link>
+        </div>
       </header>
 
       <section className="space-y-4 px-5 py-4 max-sm:px-4">

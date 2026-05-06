@@ -5,35 +5,59 @@ import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { getPrisma } from "@/lib/prisma";
 import { formatDate, fullName } from "@/lib/format";
 import { statusClasses, statusLabel } from "@/lib/status";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
 type StudentsPageProps = {
-  searchParams?: Promise<{ q?: string; level?: string }>;
+  searchParams?: Promise<{ q?: string; level?: string; page?: string }>;
 };
+
+const pageSize = 25;
+
+function studentsPageHref({
+  page,
+  q,
+  level,
+}: {
+  page: number;
+  q: string;
+  level: string;
+}) {
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (level) params.set("level", level);
+  if (page > 1) params.set("page", String(page));
+
+  return `/etudiants${params.toString() ? `?${params.toString()}` : ""}`;
+}
 
 export default async function StudentsPage({ searchParams }: StudentsPageProps) {
   const params = (await searchParams) ?? {};
   const q = params.q?.trim() ?? "";
   const selectedLevel = params.level?.trim() ?? "";
+  const currentPage = Math.max(1, Number(params.page ?? 1) || 1);
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
 
-  const [students, levels] = await Promise.all([
+  const where = {
+    isActive: true,
+    ...(selectedLevel ? { schoolLevel: selectedLevel } : {}),
+    ...(q
+      ? {
+          OR: [
+            { firstName: { contains: q, mode: "insensitive" as const } },
+            { lastName: { contains: q, mode: "insensitive" as const } },
+            { parentName: { contains: q, mode: "insensitive" as const } },
+            { parentPhone: { contains: q, mode: "insensitive" as const } },
+          ],
+        }
+      : {}),
+  };
+
+  const [students, totalStudents, levels] = await Promise.all([
     prisma.student.findMany({
-      where: {
-        isActive: true,
-        ...(selectedLevel ? { schoolLevel: selectedLevel } : {}),
-        ...(q
-          ? {
-              OR: [
-                { firstName: { contains: q, mode: "insensitive" } },
-                { lastName: { contains: q, mode: "insensitive" } },
-                { parentName: { contains: q, mode: "insensitive" } },
-                { parentPhone: { contains: q, mode: "insensitive" } },
-              ],
-            }
-          : {}),
-      },
+      where,
       include: {
         subscriptions: {
           take: 1,
@@ -50,12 +74,16 @@ export default async function StudentsPage({ searchParams }: StudentsPageProps) 
         },
       },
       orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+      skip: (currentPage - 1) * pageSize,
+      take: pageSize,
     }),
+    prisma.student.count({ where }),
     prisma.level.findMany({
       where: { isActive: true },
       orderBy: [{ order: "asc" }, { name: "asc" }],
     }),
   ]);
+  const totalPages = Math.max(1, Math.ceil(totalStudents / pageSize));
 
   return (
     <main>
@@ -108,6 +136,33 @@ export default async function StudentsPage({ searchParams }: StudentsPageProps) 
             Filtrer
           </button>
         </form>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-[var(--muted)]">
+          <span>
+            {totalStudents} etudiant(s) - page {currentPage} / {totalPages}
+          </span>
+          <div className="flex gap-2">
+            <Link
+              href={studentsPageHref({ page: currentPage - 1, q, level: selectedLevel })}
+              prefetch={false}
+              aria-disabled={currentPage <= 1}
+              className={`rounded-md border border-[var(--line)] px-3 py-2 font-semibold ${
+                currentPage <= 1 ? "pointer-events-none opacity-40" : "hover:bg-white"
+              }`}
+            >
+              Precedent
+            </Link>
+            <Link
+              href={studentsPageHref({ page: currentPage + 1, q, level: selectedLevel })}
+              prefetch={false}
+              aria-disabled={currentPage >= totalPages}
+              className={`rounded-md border border-[var(--line)] px-3 py-2 font-semibold ${
+                currentPage >= totalPages ? "pointer-events-none opacity-40" : "hover:bg-white"
+              }`}
+            >
+              Suivant
+            </Link>
+          </div>
+        </div>
 
         <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-white shadow-sm">
           <div className="overflow-x-auto max-md:hidden">

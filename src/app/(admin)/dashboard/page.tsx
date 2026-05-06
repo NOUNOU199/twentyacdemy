@@ -14,11 +14,13 @@ import { SubscriptionStatus } from "@/generated/prisma/client";
 import { formatDa, formatDate, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
 import { statusClasses, statusLabel } from "@/lib/status";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
 async function getDashboardData() {
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
   const today = new Date();
   const inSevenDays = new Date(today);
   inSevenDays.setDate(today.getDate() + 7);

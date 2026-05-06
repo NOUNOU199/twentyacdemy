@@ -1,4 +1,5 @@
 import {
+  archiveClass,
   archiveLevel,
   archiveModule,
   createClass,
@@ -11,11 +12,13 @@ import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { LevelPicker } from "@/components/level-picker";
 import { formatDa, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClassesPage() {
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
   const [classes, modules, levels, teachers] = await Promise.all([
     prisma.class.findMany({
       where: {
@@ -31,7 +34,10 @@ export default async function ClassesPage() {
         _count: {
           select: {
             subscriptions: {
-              where: { student: { isActive: true } },
+              where: {
+                student: { isActive: true },
+                status: { in: ["ACTIVE", "EXPIRES_SOON"] },
+              },
             },
           },
         },
@@ -76,6 +82,7 @@ export default async function ClassesPage() {
                   <th className="px-5 py-3">Prix eleve</th>
                   <th className="px-5 py-3">Tarif prof</th>
                   <th className="px-5 py-3">Abonnements</th>
+                  <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -87,6 +94,19 @@ export default async function ClassesPage() {
                     <td className="px-5 py-4 font-mono">{formatDa(classItem.monthlyStudentPrice)}</td>
                     <td className="px-5 py-4 font-mono">{formatDa(classItem.teacherRatePerStudent)}</td>
                     <td className="px-5 py-4 font-mono">{classItem._count.subscriptions}</td>
+                    <td className="px-5 py-4">
+                      <form action={archiveClass} className="flex justify-end">
+                        <input type="hidden" name="classId" value={classItem.id} />
+                        <ConfirmSubmitButton
+                          title="Supprimer cette classe ?"
+                          message={`La classe ${classItem.module.name} - ${classItem.level.name} sera archivee. Les abonnements, paiements et presences restent conserves dans l'historique.`}
+                          confirmLabel="Supprimer"
+                          className="grid size-9 place-items-center rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                        >
+                          <Trash2 className="size-4" />
+                        </ConfirmSubmitButton>
+                      </form>
+                    </td>
                   </tr>
                 ))}
               </tbody>

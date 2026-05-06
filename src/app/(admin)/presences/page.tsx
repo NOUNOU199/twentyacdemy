@@ -1,14 +1,16 @@
 import Link from "next/link";
-import { Check, ChevronDown, ClipboardCheck, Search, X } from "lucide-react";
+import { Check, ChevronDown, ClipboardCheck, X } from "lucide-react";
 import {
   AttendanceStatus,
   SubscriptionStatus,
 } from "@/generated/prisma/client";
 import { saveClassAttendance } from "@/app/(admin)/presences/actions";
+import { PresenceFilterForm } from "@/app/(admin)/presences/presence-filter-form";
 import { formatDayMonth, getTodayInputValue, nextUtcDay, parseInputDate } from "@/lib/dates";
 import { fullName } from "@/lib/format";
 import { classLabel } from "@/lib/planning";
 import { getPrisma } from "@/lib/prisma";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +33,7 @@ function attendanceStyle(status?: AttendanceStatus) {
 export default async function PresencesPage({ searchParams }: PresencesPageProps) {
   const params = (await searchParams) ?? {};
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
   const dateValue = params.date ?? getTodayInputValue();
   const sessionDate = parseInputDate(dateValue);
   const nextSessionDate = nextUtcDay(sessionDate);
@@ -57,7 +60,10 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
     orderBy: [{ module: { name: "asc" } }, { level: { order: "asc" } }],
   });
 
-  const selectedClassId = params.classId ?? classes[0]?.id ?? "";
+  const requestedClassId = params.classId ?? "";
+  const selectedClassId = classes.some((classItem) => classItem.id === requestedClassId)
+    ? requestedClassId
+    : (classes[0]?.id ?? "");
   const selectedClass = classes.find((classItem) => classItem.id === selectedClassId);
 
   const subscriptions = selectedClassId
@@ -65,6 +71,13 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
         where: {
           classId: selectedClassId,
           student: { isActive: true },
+          class: selectedClass
+            ? {
+                teacherId: selectedClass.teacherId,
+                moduleId: selectedClass.moduleId,
+                levelId: selectedClass.levelId,
+              }
+            : undefined,
           startDate: { lte: nextSessionDate },
           expirationDate: { gte: sessionDate },
           OR: [
@@ -200,37 +213,15 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
       </header>
 
       <section className="space-y-5 px-5 py-4 max-sm:px-4">
-        <form className="rounded-lg border border-[var(--line)] bg-white p-5 shadow-sm">
-          <div className="grid grid-cols-[1fr_220px_auto] items-end gap-3 max-lg:grid-cols-1">
-            <label className="text-sm font-medium">
-              Classe
-              <select
-                name="classId"
-                defaultValue={selectedClassId}
-                className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3 text-sm"
-              >
-                {classes.map((classItem) => (
-                  <option key={classItem.id} value={classItem.id}>
-                    {classLabel(classItem)} - {classItem._count.subscriptions} eleves actifs
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium">
-              Date de seance
-              <input
-                type="date"
-                name="date"
-                defaultValue={dateValue}
-                className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
-              />
-            </label>
-            <button className="flex h-11 items-center justify-center gap-2 rounded-md bg-[var(--brand-navy)] px-4 text-sm font-semibold text-white">
-              <Search className="size-4" />
-              Afficher
-            </button>
-          </div>
-        </form>
+        <PresenceFilterForm
+          classes={classes.map((classItem) => ({
+            id: classItem.id,
+            label: classLabel(classItem),
+            activeStudents: classItem._count.subscriptions,
+          }))}
+          selectedClassId={selectedClassId}
+          dateValue={dateValue}
+        />
 
         {params.saved ? (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">
@@ -273,7 +264,7 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
                   Mode: {isCorrection ? "Correction d'une seance deja validee" : "Nouvelle validation"}
                 </span>
                 <span className="rounded-full bg-blue-50 px-3 py-1 text-[var(--brand-blue)]">
-                  Seuls les presents consomment une seance
+                  Prof present: present ou absent consomme 1 seance
                 </span>
                 <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
                   Correction = recalcul automatique
@@ -281,7 +272,8 @@ export default async function PresencesPage({ searchParams }: PresencesPageProps
               </div>
               <p className="mt-2 max-w-3xl text-xs leading-5 text-[var(--muted)]">
                 Regle fiable: un etudiant ne peut avoir qu&apos;une presence par abonnement et par date.
-                Present retire 1 seance; absent garde le solde. En correction, le solde est recalcule depuis toutes les dates marquees Present.
+                Si le professeur est present, chaque eleve consomme 1 seance sur cette date: present ou absent.
+                En correction, le solde est recalcule depuis toutes les dates validees.
               </p>
             </div>
             <button

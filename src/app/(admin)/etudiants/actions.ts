@@ -24,15 +24,25 @@ export async function createStudentWithSubscription(formData: FormData) {
   const parentEmail = String(formData.get("parentEmail") ?? "").trim() || null;
   const classId = String(formData.get("classId") ?? "");
   const startDate = new Date(String(formData.get("startDate")));
+  const paidAtValue = String(formData.get("paidAt") ?? "");
+  const paidAt = paidAtValue ? new Date(paidAtValue) : startDate;
   const durationMonths = Number(formData.get("durationMonths") ?? 1);
   const totalSessions = Number(formData.get("totalSessions") ?? 12);
-  const amountPaid = String(formData.get("amountPaid") ?? "0");
+  const amountPaid = Number(formData.get("amountPaid") ?? 0);
   const method = String(formData.get("method") ?? PaymentMethod.CASH) as PaymentMethod;
-  const expirationDate = addMonths(startDate, durationMonths);
+  const expirationDate = addMonths(paidAt, durationMonths);
   const status = getSubscriptionStatus(expirationDate, totalSessions);
 
   if (!firstName || !lastName || !classId || !parentPhone || !schoolLevel) {
     throw new Error("Informations etudiant incompletes.");
+  }
+
+  if (!Number.isFinite(amountPaid) || amountPaid < 0) {
+    throw new Error("Montant paye invalide. Saisissez un montant positif en DA.");
+  }
+
+  if (!Number.isFinite(totalSessions) || totalSessions <= 0 || !Number.isFinite(durationMonths) || durationMonths <= 0) {
+    throw new Error("Duree ou nombre de seances invalide.");
   }
 
   const [level, classItem] = await Promise.all([
@@ -81,7 +91,7 @@ export async function createStudentWithSubscription(formData: FormData) {
         durationMonths,
         totalSessions,
         remainingSessions: totalSessions,
-        amountPaid,
+        amountPaid: amountPaid.toFixed(2),
         status,
       },
     });
@@ -90,9 +100,9 @@ export async function createStudentWithSubscription(formData: FormData) {
       data: {
         studentId: createdStudent.id,
         subscriptionId: subscription.id,
-        amount: amountPaid,
+        amount: amountPaid.toFixed(2),
         method,
-        paidAt: startDate,
+        paidAt,
       },
     });
 
@@ -100,8 +110,8 @@ export async function createStudentWithSubscription(formData: FormData) {
       data: {
         studentId: createdStudent.id,
         subscriptionId: subscription.id,
-        amount: amountPaid,
-        issuedAt: startDate,
+        amount: amountPaid.toFixed(2),
+        issuedAt: paidAt,
         signedBy: "Administration",
       },
     });
@@ -197,11 +207,13 @@ export async function renewSubscription(formData: FormData) {
   const studentId = String(formData.get("studentId") ?? "");
   const classId = String(formData.get("classId") ?? "");
   const startDate = new Date(String(formData.get("startDate")));
+  const paidAtValue = String(formData.get("paidAt") ?? "");
+  const paidAt = paidAtValue ? new Date(paidAtValue) : startDate;
   const durationMonths = Number(formData.get("durationMonths") ?? 1);
   const totalSessions = Number(formData.get("totalSessions") ?? 12);
   const amountPaid = Number(formData.get("amountPaid") ?? 0);
   const method = String(formData.get("method") ?? PaymentMethod.CASH) as PaymentMethod;
-  const expirationDate = addMonths(startDate, durationMonths);
+  const expirationDate = addMonths(paidAt, durationMonths);
 
   if (!studentId || !classId) {
     throw new Error("Etudiant ou classe manquant.");
@@ -266,7 +278,7 @@ export async function renewSubscription(formData: FormData) {
           studentId,
           amount: amountPaid.toFixed(2),
           method,
-          paidAt: startDate,
+          paidAt,
         },
       },
     },
@@ -277,7 +289,7 @@ export async function renewSubscription(formData: FormData) {
       studentId,
       subscriptionId: subscription.id,
       amount: amountPaid.toFixed(2),
-      issuedAt: startDate,
+      issuedAt: paidAt,
       signedBy: "Administration",
     },
   });

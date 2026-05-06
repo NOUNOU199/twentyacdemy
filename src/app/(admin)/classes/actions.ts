@@ -206,3 +206,32 @@ export async function archiveLevel(formData: FormData) {
   revalidatePath("/inscription");
   revalidatePath("/etudiants/nouveau");
 }
+
+export async function archiveClass(formData: FormData) {
+  await requireAdminSession();
+  const prisma = getPrisma();
+  const classId = String(formData.get("classId") ?? "");
+
+  if (!classId) {
+    throw new Error("Classe invalide.");
+  }
+
+  await prisma.$transaction([
+    prisma.class.update({
+      where: { id: classId },
+      data: { isActive: false },
+    }),
+    prisma.classSchedule.updateMany({
+      where: { classId },
+      data: { isActive: false },
+    }),
+  ]);
+
+  revalidatePath("/classes");
+  revalidatePath("/dashboard");
+  revalidatePath("/planning");
+  revalidatePath("/presences");
+  revalidatePath("/paiements-enseignants");
+  revalidatePath("/etudiants");
+  revalidatePath("/etudiants/nouveau");
+}

@@ -118,6 +118,16 @@ export default async function NewStudentPage() {
               />
             </label>
             <label className="text-sm font-medium">
+              Date paiement
+              <input
+                type="date"
+                name="paidAt"
+                required
+                defaultValue={new Date().toISOString().slice(0, 10)}
+                className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3"
+              />
+            </label>
+            <label className="text-sm font-medium">
               Duree mois
               <input type="number" name="durationMonths" required min="1" defaultValue="1" className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3" />
             </label>
@@ -130,6 +140,9 @@ export default async function NewStudentPage() {
               <input type="number" name="amountPaid" required min="0" defaultValue="2500" className="mt-1 h-11 w-full rounded-md border border-[var(--line)] px-3" />
             </label>
           </div>
+          <p className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs leading-5 text-[var(--brand-blue)]">
+            Une classe = un paiement. Un mois apres la date paiement, l&apos;abonnement expire automatiquement et les seances restantes passent a zero.
+          </p>
           <label className="mt-4 block text-sm font-medium">
             Mode de paiement
             <select name="method" defaultValue={PaymentMethod.CASH} className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-white px-3">

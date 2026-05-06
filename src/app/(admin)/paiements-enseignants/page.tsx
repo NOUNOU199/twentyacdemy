@@ -7,6 +7,7 @@ import {
 } from "@/app/(admin)/paiements-enseignants/actions";
 import { formatDa, formatDate, fullName } from "@/lib/format";
 import { getPrisma } from "@/lib/prisma";
+import { expireOverdueSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +54,7 @@ export default async function TeacherPaymentsPage({ searchParams }: PayrollPageP
   const month = Number(params.month ?? now.getMonth() + 1);
   const todayInputValue = now.toISOString().slice(0, 10);
   const prisma = getPrisma();
+  await expireOverdueSubscriptions(prisma);
   const { monthStart, monthEnd } = getMonthRange(year, month);
 
   const teachers = await prisma.teacher.findMany({

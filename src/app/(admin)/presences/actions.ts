@@ -63,20 +63,18 @@ export async function saveClassAttendance(formData: FormData) {
         },
       });
 
-      const presentAttendancesWithoutThisSession = await tx.sessionAttendance.count({
+      const consumedAttendancesWithoutThisSession = await tx.sessionAttendance.count({
         where: {
           subscriptionId: subscription.id,
-          status: AttendanceStatus.PRESENT,
           id: existingAttendance ? { not: existingAttendance.id } : undefined,
         },
       });
 
       if (
-        attendanceStatus === AttendanceStatus.PRESENT &&
-        presentAttendancesWithoutThisSession >= subscription.totalSessions
+        consumedAttendancesWithoutThisSession >= subscription.totalSessions
       ) {
         throw new Error(
-          `${fullName(subscription.student)} n'a plus de seances restantes. Marquez-le absent, renouvelez son abonnement, ou corrigez une ancienne presence.`,
+          `${fullName(subscription.student)} n'a plus de seances restantes. Renouvelez son abonnement ou corrigez une ancienne presence avant de valider cette date.`,
         );
       }
 
@@ -104,13 +102,12 @@ export async function saveClassAttendance(formData: FormData) {
         });
       }
 
-      const presentAttendances = await tx.sessionAttendance.count({
+      const consumedAttendances = await tx.sessionAttendance.count({
         where: {
           subscriptionId: subscription.id,
-          status: AttendanceStatus.PRESENT,
         },
       });
-      const remainingSessions = Math.max(0, subscription.totalSessions - presentAttendances);
+      const remainingSessions = Math.max(0, subscription.totalSessions - consumedAttendances);
 
       await tx.subscription.update({
         where: { id: subscription.id },
