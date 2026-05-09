@@ -21,11 +21,7 @@ npm run dev
 
 Ouvrir ensuite `http://localhost:3000`.
 
-## Comptes de seed
 
-- `admin@twentyacademy.local`
-- `secretaire@twentyacademy.local`
-- Mot de passe: `twentyacademy2026`
 
 ## Domaine metier
 
