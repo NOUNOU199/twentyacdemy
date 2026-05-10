@@ -44,7 +44,11 @@ next-env.d.ts
 /src/generated/prisma
 
 # local agent/skill workspace notes
+AGENTS.md
+CLAUDE.md
+.agent/
 .agents/
+.claude/
 .codex/
 
 # local temporary files
